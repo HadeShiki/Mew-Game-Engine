@@ -1,0 +1,40 @@
+---
+CompileFlags:
+  CompilationDatabase: .
+  Add:
+    - -std=c++20
+    - -fms-extensions
+    - -fms-compatibility
+    - -Wno-microsoft
+    - -Wno-unknown-pragmas
+    - -Wno-language-extension-token
+  Remove:
+    - /W*
+    - -W*
+    - /MP
+    - /ZI
+    - /Zi
+
+Diagnostics:
+  UnusedIncludes: Strict
+  MissingIncludes: Strict
+  
+  ClangTidy:
+    Add:
+      - performance-*
+      - modernize-*
+      - bugprone-*
+    Remove:
+      - modernize-use-trailing-return-type
+      - modernize-avoid-c-arrays
+      - modernize-use-nodiscard
+      - bugprone-easily-swappable-parameters
+      - performance-no-int-to-ptr
+
+InlayHints:
+  Enabled: Yes
+  ParameterNames: Yes
+  DeducedTypes: Yes
+
+Index:
+  Background: Build

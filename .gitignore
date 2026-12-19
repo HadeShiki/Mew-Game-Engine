@@ -13,6 +13,10 @@
 .idea/**/dictionaries
 .idea/**/shelf
 
+compile_commands.json
+.cache/
+build/
+build-*/
 .vscode
 
 # AWS User-specific
@@ -26,6 +30,7 @@
 .idea/**/dataSources.ids
 .idea/**/dataSources.local.xml
 .idea/**/sqlDataSources.xml
+.kilo/
 .idea/**/dynamic.xml
 .idea/**/uiDesigner.xml
 .idea/**/dbnavigator.xml

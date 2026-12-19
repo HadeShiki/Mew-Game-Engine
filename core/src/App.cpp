@@ -1,0 +1,164 @@
+#include "mew/app/App.h"
+#include "mew/core/Logger.h"
+#include "mew/core/Clock.h"
+#include "mew/window/Window.h"
+#include "mew/window/Input.h"
+#include "mew/vulkan/VkContext.h"
+#include "mew/vulkan/Swapchain.h"
+#include "mew/vulkan/CommandPool.h"
+#include "mew/vulkan/FrameResources.h"
+#include "mew/render/Renderer.h"
+#include "mew/ecs/ECS.h"
+
+#include <vulkan/vulkan.hpp>
+#include <stdexcept>
+#include <vector>
+
+App::App()
+    : _instance(nullptr)
+    , _surface(nullptr)
+    , _spriteEntity(NULL_ENTITY)
+    , _rotation(0.0f)
+    , _running(true) {}
+
+App::~App() {
+    cleanup();
+    glfwTerminate();
+}
+
+bool App::init() {
+    if (!glfwInit()) {
+        Logger::error("failed to initialize GLFW");
+        return false;
+    }
+
+    _window.create(1280, 720, "Mew Engine");
+
+    vk::ApplicationInfo appInfo;
+    appInfo.pApplicationName = "Mew Game";
+    appInfo.applicationVersion = VK_MAKE_VERSION(1, 0, 0);
+    appInfo.pEngineName = "Mew Engine";
+    appInfo.engineVersion = VK_MAKE_VERSION(1, 0, 0);
+    appInfo.apiVersion = VK_API_VERSION_1_3;
+
+    uint32_t glfwExtensionCount = 0;
+    const char** glfwExtensions = glfwGetRequiredInstanceExtensions(&glfwExtensionCount);
+    std::vector<const char*> extensions(glfwExtensions, glfwExtensions + glfwExtensionCount);
+    extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+
+    vk::InstanceCreateInfo createInfo;
+    createInfo.pApplicationInfo = &appInfo;
+    createInfo.enabledExtensionCount = static_cast<uint32_t>(extensions.size());
+    createInfo.ppEnabledExtensionNames = extensions.data();
+
+#if defined(_DEBUG)
+    std::vector<const char*> layers = { "VK_LAYER_KHRONOS_validation" };
+    createInfo.enabledLayerCount = static_cast<uint32_t>(layers.size());
+    createInfo.ppEnabledLayerNames = layers.data();
+#endif
+
+    _instance = vk::createInstance(createInfo);
+    _surface = static_cast<VkSurfaceKHR>(_window.surface(static_cast<VkInstance>(_instance)));
+
+    auto devices = _instance.enumeratePhysicalDevices();
+    if (devices.empty()) {
+        throw std::runtime_error("failed to find GPUs with Vulkan support");
+    }
+    vk::PhysicalDevice physicalDevice = devices[0];
+    for (auto& d : devices) {
+        if (d.getProperties().deviceType == vk::PhysicalDeviceType::eDiscreteGpu) {
+            physicalDevice = d;
+            break;
+        }
+    }
+
+    u32 graphicsQueueFamily = ~0u;
+    auto queueFamilies = physicalDevice.getQueueFamilyProperties();
+    for (u32 i = 0; i < queueFamilies.size(); ++i) {
+        if (queueFamilies[i].queueFlags & vk::QueueFlagBits::eGraphics) {
+            graphicsQueueFamily = i;
+            break;
+        }
+    }
+    if (graphicsQueueFamily == ~0u) {
+        throw std::runtime_error("failed to find graphics queue family");
+    }
+
+    vk::DeviceQueueCreateInfo queueCreateInfo;
+    queueCreateInfo.queueFamilyIndex = graphicsQueueFamily;
+    queueCreateInfo.queueCount = 1;
+    float queuePriority = 1.0f;
+    queueCreateInfo.pQueuePriorities = &queuePriority;
+
+    vk::DeviceCreateInfo deviceCreateInfo;
+    deviceCreateInfo.queueCreateInfoCount = 1;
+    deviceCreateInfo.pQueueCreateInfos = &queueCreateInfo;
+    std::vector<const char*> deviceExtensions = { VK_KHR_SWAPCHAIN_EXTENSION_NAME };
+    deviceCreateInfo.enabledExtensionCount = static_cast<uint32_t>(deviceExtensions.size());
+    deviceCreateInfo.ppEnabledExtensionNames = deviceExtensions.data();
+
+    vk::Device device = physicalDevice.createDevice(deviceCreateInfo);
+    vk::Queue graphicsQueue = device.getQueue(graphicsQueueFamily, 0);
+
+    _vkContext.init(std::move(physicalDevice), std::move(device), std::move(graphicsQueue), graphicsQueueFamily);
+
+    int width = _window.width();
+    int height = _window.height();
+    _swapchain.init(_vkContext.device(), _vkContext.physicalDevice(), _surface, width, height);
+
+    _commandPool.init(_vkContext.device(), _vkContext.graphicsQueueFamily());
+    _frameResources.init(_vkContext.device(), _commandPool.handle());
+    _renderer.init(_vkContext, _swapchain, _commandPool);
+
+    _spriteEntity = _ecs.createEntity();
+    auto& transform = _ecs.addTransform(_spriteEntity);
+    transform.position = { static_cast<f32>(width) * 0.5f, static_cast<f32>(height) * 0.5f };
+    transform.scale = { 100.0f, 100.0f };
+
+    _running = true;
+    return true;
+}
+
+int App::run() {
+    while (!_window.shouldClose() && _running) {
+        _clock.tick();
+        _window.pollEvents();
+
+        const f32 fixedDelta = 1.0f / 60.0f;
+        while (_clock.shouldFixedUpdate(fixedDelta)) {
+            _clock.consumeFixed(fixedDelta);
+            _ecs.updateTransforms();
+
+            _rotation += 0.02f;
+            if (_rotation > 6.28318530718f) {
+                _rotation -= 6.28318530718f;
+            }
+            auto& transform = _ecs.getTransform(_spriteEntity);
+            transform.rotation = _rotation;
+        }
+
+        static_cast<void>(_renderer.beginFrame());
+        auto& transform = _ecs.getTransform(_spriteEntity);
+        _renderer.drawQuad(transform.position, transform.scale, transform.rotation, { 1.0f, 1.0f, 1.0f, 1.0f });
+        _renderer.endFrame();
+    }
+
+    return 0;
+}
+
+void App::cleanup() {
+    vk::Device device = _vkContext.device();
+    device.waitIdle();
+
+    _renderer.cleanup();
+    _frameResources.cleanup();
+    _commandPool.cleanup();
+    _swapchain.cleanup();
+
+    if (_surface) {
+        _instance.destroySurfaceKHR(vk::SurfaceKHR(_surface));
+        _surface = nullptr;
+    }
+
+    _vkContext.cleanup();
+}

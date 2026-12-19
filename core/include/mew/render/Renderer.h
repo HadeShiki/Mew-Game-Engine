@@ -1,0 +1,80 @@
+#pragma once
+
+#include "mew/core/Types.h"
+#include "mew/vulkan/VkContext.h"
+#include "mew/vulkan/Swapchain.h"
+#include "mew/vulkan/CommandPool.h"
+#include "mew/vulkan/FrameResources.h"
+#include "mew/render/Camera2D.h"
+
+#include <glm/glm.hpp>
+#include <glm/gtc/matrix_transform.hpp>
+#include <vulkan/vulkan.hpp>
+#include <vector>
+
+struct Vertex {
+    glm::vec2 position;
+    glm::vec4 color;
+};
+
+struct UniformBufferObject {
+    glm::mat4 mvp;
+};
+
+class Renderer {
+public:
+    Renderer();
+    ~Renderer();
+
+    Renderer(const Renderer&) = delete;
+    Renderer& operator=(const Renderer&) = delete;
+
+    void init(VkContext& context, Swapchain& swapchain, CommandPool& commandPool);
+    void cleanup();
+
+    u32 beginFrame();
+    void endFrame();
+    void drawQuad(glm::vec2 position, glm::vec2 size, f32 rotation, glm::vec4 color);
+    bool isValid() const;
+
+    Camera2D& camera();
+
+private:
+    std::vector<char> readFile(const std::string& filename);
+    vk::ShaderModule createShaderModule(const std::vector<char>& code);
+    u32 findMemoryType(u32 typeFilter, vk::MemoryPropertyFlags properties);
+
+    void createRenderPass();
+    void createDescriptorSetLayout();
+    void createGraphicsPipeline();
+    void createFramebuffers();
+    void createVertexBuffer();
+    void createUniformBuffers();
+    void createDescriptorPool();
+    void createDescriptorSets();
+
+    VkContext* _context;
+    Swapchain* _swapchain;
+    CommandPool* _commandPool;
+    vk::Device _device;
+    FrameResources _frameResources;
+
+    vk::RenderPass _renderPass;
+    vk::PipelineLayout _pipelineLayout;
+    vk::Pipeline _pipeline;
+    std::vector<vk::Framebuffer> _framebuffers;
+    vk::DescriptorSetLayout _descriptorSetLayout;
+    vk::DescriptorPool _descriptorPool;
+    std::vector<vk::DescriptorSet> _descriptorSets;
+
+    vk::Buffer _vertexBuffer;
+    vk::DeviceMemory _vertexBufferMemory;
+
+    std::vector<vk::Buffer> _uniformBuffers;
+    std::vector<vk::DeviceMemory> _uniformBufferMemories;
+    std::vector<void*> _uniformBufferMapped;
+
+    u32 _currentImageIndex;
+    Camera2D _camera;
+    bool _initialized;
+};
