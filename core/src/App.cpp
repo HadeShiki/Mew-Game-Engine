@@ -121,7 +121,7 @@ bool App::init() {
         _commandPool,
         _renderer.renderPass(),
         _window.nativeHandle(),
-        static_cast<u32>(_swapchain->images().size())
+        static_cast<u32>(_swapchain.images().size())
     );
 
     _running = true;
@@ -134,7 +134,7 @@ int App::run() {
     while (!_window.shouldClose() && _running && _editorUI.isOpen()) {
         auto frameStart = std::chrono::high_resolution_clock::now();
 
-        _editorUI.newFrame(_window.nativeHandle());
+        _editorUI.newFrame(static_cast<GLFWwindow*>(_window.nativeHandle()));
         _window.pollEvents();
 
         _clock.tick();
@@ -159,8 +159,8 @@ int App::run() {
                 auto& t = _backendTransforms[i];
                 _renderer.drawQuad(
                     {t.position_x, t.position_y},
-                    {t.scale_x, t.scale_y},
-                    t.rotation,
+                    {16.0f, 16.0f},
+                    0.0f,
                     {1.0f, 1.0f, 1.0f, 1.0f}
                 );
             }

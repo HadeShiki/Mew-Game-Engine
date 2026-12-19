@@ -46,6 +46,6 @@ private:
     f32 _rotation;
     bool _running;
 
-    BackendTransform _backendTransforms[4096];
+    BackendTransformOutput _backendTransforms[4096];
     u32 _backendEntityCount;
 };

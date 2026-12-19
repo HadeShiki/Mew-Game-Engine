@@ -370,6 +370,11 @@ fn ensure_world() {
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn backend_init(_width: u32, _height: u32) {
+    ensure_world();
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn backend_create_entity() -> c_uint {
     ensure_world();
     unsafe {

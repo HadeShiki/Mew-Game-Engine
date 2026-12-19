@@ -5,6 +5,7 @@
 #include <GLFW/glfw3.h>
 #include <stdexcept>
 #include <cstring>
+#include <cstdint>
 
 EditorUI::EditorUI()
     : _context(nullptr)
@@ -19,7 +20,7 @@ EditorUI::EditorUI()
     , _showInspector(true)
     , _showViewport(true)
     , _showMetrics(false)
-    , _selectedEntity(u32::MAX) {
+    , _selectedEntity(UINT32_MAX) {
     _entityNameBuffer[0] = '\0';
 }
 
@@ -213,9 +214,9 @@ void EditorUI::drawHierarchyWindow() {
 
     ImGui::SameLine();
     if (ImGui::Button("Destroy Selected")) {
-        if (_selectedEntity != u32::MAX) {
+        if (_selectedEntity != UINT32_MAX) {
             backend_destroy_entity(_selectedEntity);
-            _selectedEntity = u32::MAX;
+            _selectedEntity = UINT32_MAX;
         }
     }
 
@@ -255,7 +256,7 @@ void EditorUI::drawHierarchyWindow() {
 void EditorUI::drawInspectorWindow() {
     ImGui::Begin("Inspector", &_showInspector);
 
-    if (_selectedEntity == u32::MAX) {
+    if (_selectedEntity == UINT32_MAX) {
         ImGui::Text("No entity selected");
         ImGui::End();
         return;
@@ -286,7 +287,7 @@ void EditorUI::drawInspectorWindow() {
     ImGui::Separator();
     ImGui::Text("Parent");
     static uint32_t parentId = 0;
-    static int parentValid = 0;
+    static bool parentValid = false;
     ImGui::InputScalar("Parent ID", ImGuiDataType_U32, &parentId);
     ImGui::Checkbox("Has Parent", &parentValid);
     if (ImGui::Button("Set Parent")) {

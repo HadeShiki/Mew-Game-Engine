@@ -28,6 +28,7 @@ typedef struct {
     float position_z;
 } BackendTransformOutput;
 
+void backend_init(uint32_t width, uint32_t height);
 uint32_t backend_create_entity(void);
 void backend_destroy_entity(uint32_t id);
 void backend_set_transform(
