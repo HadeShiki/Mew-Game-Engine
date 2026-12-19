@@ -22,7 +22,7 @@ EditorUI::EditorUI()
     , _showMetrics(false)
     , _selectedEntity(UINT32_MAX)
     , _viewportImage(VK_NULL_HANDLE)
-    , _viewportImageMemory(VK_NULL_HANDLE)
+    , _viewportImageAllocation(VK_NULL_HANDLE)
     , _viewportImageView(VK_NULL_HANDLE)
     , _viewportSampler(VK_NULL_HANDLE)
     , _viewportDescriptorSet(VK_NULL_HANDLE)
@@ -42,6 +42,7 @@ EditorUI::~EditorUI() {
 }
 
 void EditorUI::init(
+    VmaManager& vmaManager,
     VkContext& context,
     Swapchain& swapchain,
     CommandPool& commandPool,
@@ -49,6 +50,7 @@ void EditorUI::init(
     GLFWwindow* window,
     u32 imageCount
 ) {
+    _vmaManager = &vmaManager;
     (void)imageCount;
     _context = &context;
     _swapchain = &swapchain;
@@ -162,32 +164,9 @@ void EditorUI::createViewportTexture() {
     imageInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
     imageInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
 
-    if (vkCreateImage(device, &imageInfo, nullptr, &_viewportImage) != VK_SUCCESS) {
-        throw std::runtime_error("failed to create viewport image");
-    }
-
-    VkMemoryRequirements memReqs;
-    vkGetImageMemoryRequirements(device, _viewportImage, &memReqs);
-
-    VkPhysicalDeviceMemoryProperties memProps;
-    vkGetPhysicalDeviceMemoryProperties(physicalDevice, &memProps);
-    u32 memTypeIndex = ~0u;
-    for (u32 i = 0; i < memProps.memoryTypeCount; ++i) {
-        if ((memReqs.memoryTypeBits & (1u << i)) && (memProps.memoryTypes[i].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)) {
-            memTypeIndex = i;
-            break;
-        }
-    }
-
-    VkMemoryAllocateInfo allocInfo{};
-    allocInfo.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
-    allocInfo.allocationSize = memReqs.size;
-    allocInfo.memoryTypeIndex = memTypeIndex;
-
-    if (vkAllocateMemory(device, &allocInfo, nullptr, &_viewportImageMemory) != VK_SUCCESS) {
-        throw std::runtime_error("failed to allocate viewport image memory");
-    }
-    vkBindImageMemory(device, _viewportImage, _viewportImageMemory, 0);
+    VmaManager::ImageAlloc imgAlloc = _vmaManager->createImage(imageInfo, VMA_MEMORY_USAGE_GPU_ONLY);
+    _viewportImage = imgAlloc.image;
+    _viewportImageAllocation = imgAlloc.allocation;
 
     VkImageViewCreateInfo viewInfo{};
     viewInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
@@ -273,13 +252,10 @@ void EditorUI::destroyViewportTexture() {
         vkDestroyImageView(device, _viewportImageView, nullptr);
         _viewportImageView = VK_NULL_HANDLE;
     }
-    if (_viewportImage) {
-        vkDestroyImage(device, _viewportImage, nullptr);
+    if (_viewportImage != VK_NULL_HANDLE) {
+        _vmaManager->destroyImage(_viewportImage, _viewportImageAllocation);
         _viewportImage = VK_NULL_HANDLE;
-    }
-    if (_viewportImageMemory) {
-        vkFreeMemory(device, _viewportImageMemory, nullptr);
-        _viewportImageMemory = VK_NULL_HANDLE;
+        _viewportImageAllocation = VK_NULL_HANDLE;
     }
     _viewportDescriptorSet = VK_NULL_HANDLE;
     _viewportSize = {0, 0};

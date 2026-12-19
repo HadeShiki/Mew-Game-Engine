@@ -20,6 +20,7 @@ include_directories(
     ${CMAKE_SOURCE_DIR}/external
     ${Vulkan_INCLUDE_DIRS}
     ${CMAKE_SOURCE_DIR}/external/glm
+    ${CMAKE_SOURCE_DIR}/external/vma
     ${IMGUI_SRC}
     ${IMGUI_BACKENDS}
 )
@@ -51,6 +52,8 @@ add_executable(mew
     ${IMGUI_BACKENDS}/imgui_impl_vulkan.cpp
 
     ${CMAKE_SOURCE_DIR}/external/imguizmo/ImGuizmo.cpp
+
+    ${CMAKE_SOURCE_DIR}/external/vma/vma_wrapper.cpp
 )
 
 target_link_libraries(mew

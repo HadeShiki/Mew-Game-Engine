@@ -8,13 +8,15 @@
 #include <array>
 
 Renderer::Renderer()
-    : _context(nullptr)
+    : _vmaManager(nullptr)
+    , _context(nullptr)
     , _swapchain(nullptr)
     , _commandPool(nullptr)
     , _device(nullptr)
     , _currentImageIndex(0)
     , _currentCommandBuffer(nullptr)
     , _viewportFramebuffer(VK_NULL_HANDLE)
+    , _vertexBufferAllocation(VK_NULL_HANDLE)
     , _vertexBufferMapped(nullptr)
     , _initialized(false) {}
 
@@ -22,7 +24,8 @@ Renderer::~Renderer() {
     cleanup();
 }
 
-void Renderer::init(VkContext& context, Swapchain& swapchain, CommandPool& commandPool) {
+void Renderer::init(VmaManager& vmaManager, VkContext& context, Swapchain& swapchain, CommandPool& commandPool) {
+    _vmaManager = &vmaManager;
     _context = &context;
     _swapchain = &swapchain;
     _commandPool = &commandPool;
@@ -71,20 +74,17 @@ void Renderer::cleanup() {
     _device.destroyDescriptorSetLayout(_descriptorSetLayout);
 
     for (size_t i = 0; i < _uniformBuffers.size(); ++i) {
-        _device.unmapMemory(_uniformBufferMemories[i]);
-        _device.destroyBuffer(_uniformBuffers[i]);
-        _device.freeMemory(_uniformBufferMemories[i]);
+        _vmaManager->unmapMemory(_uniformBuffers[i].allocation);
+        _vmaManager->destroyBuffer(_uniformBuffers[i].buffer, _uniformBuffers[i].allocation);
     }
     _uniformBuffers.clear();
-    _uniformBufferMemories.clear();
     _uniformBufferMapped.clear();
 
-    _device.destroyBuffer(_vertexBuffer);
-    if (_vertexBufferMapped) {
-        _device.unmapMemory(_vertexBufferMemory);
-        _vertexBufferMapped = nullptr;
-    }
-    _device.freeMemory(_vertexBufferMemory);
+    _vmaManager->unmapMemory(_vertexBufferAllocation);
+    _vertexBufferMapped = nullptr;
+    _vmaManager->destroyBuffer(_vertexBuffer, _vertexBufferAllocation);
+    _vertexBuffer = VK_NULL_HANDLE;
+    _vertexBufferAllocation = VK_NULL_HANDLE;
 
     _initialized = false;
 }
@@ -225,16 +225,6 @@ vk::ShaderModule Renderer::createShaderModule(const std::vector<char>& code) {
     createInfo.codeSize = code.size();
     createInfo.pCode = reinterpret_cast<const u32*>(code.data());
     return _device.createShaderModule(createInfo);
-}
-
-u32 Renderer::findMemoryType(u32 typeFilter, vk::MemoryPropertyFlags properties) {
-    vk::PhysicalDeviceMemoryProperties memProperties = _context->physicalDevice().getMemoryProperties();
-    for (u32 i = 0; i < memProperties.memoryTypeCount; ++i) {
-        if ((typeFilter & (1u << i)) && (memProperties.memoryTypes[i].propertyFlags & properties) == properties) {
-            return i;
-        }
-    }
-    throw std::runtime_error("failed to find suitable memory type");
 }
 
 void Renderer::createRenderPass() {
@@ -505,26 +495,17 @@ void Renderer::renderQuadsToViewport(VkCommandBuffer cmd, VkFramebuffer framebuf
 void Renderer::createVertexBuffer() {
     vk::DeviceSize bufferSize = sizeof(Vertex) * 4;
 
-    vk::BufferCreateInfo bufferInfo;
-    bufferInfo.size = bufferSize;
-    bufferInfo.usage = vk::BufferUsageFlagBits::eVertexBuffer;
-    bufferInfo.sharingMode = vk::SharingMode::eExclusive;
+    VkBufferCreateInfo bufferInfo{};
+    bufferInfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+    bufferInfo.size = static_cast<VkDeviceSize>(bufferSize);
+    bufferInfo.usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
+    bufferInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
 
-    _vertexBuffer = _device.createBuffer(bufferInfo);
+    auto alloc = _vmaManager->createBuffer(bufferInfo.size, bufferInfo.usage, VMA_MEMORY_USAGE_CPU_TO_GPU);
+    _vertexBuffer = alloc.buffer;
+    _vertexBufferAllocation = alloc.allocation;
 
-    vk::MemoryRequirements memRequirements = _device.getBufferMemoryRequirements(_vertexBuffer);
-
-    vk::MemoryAllocateInfo allocInfo;
-    allocInfo.allocationSize = memRequirements.size;
-    allocInfo.memoryTypeIndex = findMemoryType(memRequirements.memoryTypeBits, vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent);
-
-    _vertexBufferMemory = _device.allocateMemory(allocInfo);
-    _device.bindBufferMemory(_vertexBuffer, _vertexBufferMemory, 0);
-
-    vk::Result mapResult = _device.mapMemory(_vertexBufferMemory, 0, bufferSize, vk::MemoryMapFlags{}, &_vertexBufferMapped);
-    if (mapResult != vk::Result::eSuccess) {
-        throw std::runtime_error("failed to map vertex buffer memory");
-    }
+    _vertexBufferMapped = _vmaManager->mapMemory(_vertexBufferAllocation);
 }
 
 void Renderer::createUniformBuffers() {
@@ -532,26 +513,20 @@ void Renderer::createUniformBuffers() {
     VkDeviceSize bufferSize = sizeof(UniformBufferObject);
 
     _uniformBuffers.resize(imageCount);
-    _uniformBufferMemories.resize(imageCount);
     _uniformBufferMapped.resize(imageCount);
 
     for (size_t i = 0; i < imageCount; ++i) {
-        vk::BufferCreateInfo bufferInfo;
+        VkBufferCreateInfo bufferInfo{};
+        bufferInfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
         bufferInfo.size = bufferSize;
-        bufferInfo.usage = vk::BufferUsageFlagBits::eUniformBuffer;
-        bufferInfo.sharingMode = vk::SharingMode::eExclusive;
-        _uniformBuffers[i] = _device.createBuffer(bufferInfo);
+        bufferInfo.usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
+        bufferInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
 
-        vk::MemoryRequirements memRequirements = _device.getBufferMemoryRequirements(_uniformBuffers[i]);
-        vk::MemoryAllocateInfo allocInfo;
-        allocInfo.allocationSize = memRequirements.size;
-        allocInfo.memoryTypeIndex = findMemoryType(memRequirements.memoryTypeBits, vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent);
-        _uniformBufferMemories[i] = _device.allocateMemory(allocInfo);
-        _device.bindBufferMemory(_uniformBuffers[i], _uniformBufferMemories[i], 0);
-        vk::Result mapResult = _device.mapMemory(_uniformBufferMemories[i], 0, bufferSize, vk::MemoryMapFlags{}, &_uniformBufferMapped[i]);
-        if (mapResult != vk::Result::eSuccess) {
-            throw std::runtime_error("failed to map uniform buffer memory");
-        }
+        auto alloc = _vmaManager->createBuffer(bufferInfo.size, bufferInfo.usage, VMA_MEMORY_USAGE_CPU_TO_GPU);
+        _uniformBuffers[i].buffer = alloc.buffer;
+        _uniformBuffers[i].allocation = alloc.allocation;
+
+        _uniformBufferMapped[i] = _vmaManager->mapMemory(alloc.allocation);
     }
 }
 
@@ -580,7 +555,7 @@ void Renderer::createDescriptorSets() {
 
     for (size_t i = 0; i < imageCount; ++i) {
         vk::DescriptorBufferInfo bufferInfo;
-        bufferInfo.buffer = _uniformBuffers[i];
+        bufferInfo.buffer = _uniformBuffers[i].buffer;
         bufferInfo.offset = 0;
         bufferInfo.range = sizeof(UniformBufferObject);
 

@@ -17,6 +17,8 @@
 #include "mew/vulkan/FrameResources.h"
 #include "mew/render/Renderer.h"
 
+#include "vma_wrapper.h"
+
 class App {
 public:
     App();
@@ -28,6 +30,7 @@ public:
 private:
     void cleanup();
 
+    VmaManager _vmaManager;
     vk::Instance _instance;
     VkSurfaceKHR _surface;
     VkContext _vkContext;

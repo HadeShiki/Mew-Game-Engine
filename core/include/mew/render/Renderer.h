@@ -13,6 +13,8 @@
 #include <vulkan/vulkan.hpp>
 #include <vector>
 
+#include "vma_wrapper.h"
+
 struct Vertex {
     glm::vec2 position;
     glm::vec4 color;
@@ -30,7 +32,7 @@ public:
     Renderer(const Renderer&) = delete;
     Renderer& operator=(const Renderer&) = delete;
 
-    void init(VkContext& context, Swapchain& swapchain, CommandPool& commandPool);
+    void init(VmaManager& vmaManager, VkContext& context, Swapchain& swapchain, CommandPool& commandPool);
     void cleanup();
 
     u32 beginFrame();
@@ -49,7 +51,6 @@ public:
 private:
     std::vector<char> readFile(const std::string& filename);
     vk::ShaderModule createShaderModule(const std::vector<char>& code);
-    u32 findMemoryType(u32 typeFilter, vk::MemoryPropertyFlags properties);
 
     void createRenderPass();
     void createDescriptorSetLayout();
@@ -60,6 +61,7 @@ private:
     void createDescriptorPool();
     void createDescriptorSets();
 
+    VmaManager* _vmaManager;
     VkContext* _context;
     Swapchain* _swapchain;
     CommandPool* _commandPool;
@@ -76,11 +78,14 @@ private:
     std::vector<vk::DescriptorSet> _descriptorSets;
 
     vk::Buffer _vertexBuffer;
-    vk::DeviceMemory _vertexBufferMemory;
+    VmaAllocation _vertexBufferAllocation;
     void* _vertexBufferMapped;
 
-    std::vector<vk::Buffer> _uniformBuffers;
-    std::vector<vk::DeviceMemory> _uniformBufferMemories;
+    struct UniformBufferAlloc {
+        vk::Buffer buffer;
+        VmaAllocation allocation;
+    };
+    std::vector<UniformBufferAlloc> _uniformBuffers;
     std::vector<void*> _uniformBufferMapped;
 
     u32 _currentImageIndex;

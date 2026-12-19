@@ -17,6 +17,8 @@
 #include <chrono>
 #include <thread>
 
+#include "vma_wrapper.h"
+
 App::App()
     : _instance(nullptr)
     , _surface(nullptr)
@@ -105,17 +107,24 @@ bool App::init() {
 
     _vkContext.init(std::move(physicalDevice), std::move(device), std::move(graphicsQueue), graphicsQueueFamily);
 
+    _vmaManager.init(
+        static_cast<VkInstance>(_instance),
+        static_cast<VkPhysicalDevice>(_vkContext.physicalDevice()),
+        static_cast<VkDevice>(_vkContext.device())
+    );
+
     int width = _window.width();
     int height = _window.height();
     _swapchain.init(_vkContext.device(), _vkContext.physicalDevice(), _surface, width, height);
 
     _commandPool.init(_vkContext.device(), _vkContext.graphicsQueueFamily());
     _frameResources.init(_vkContext.device(), _commandPool.handle());
-    _renderer.init(_vkContext, _swapchain, _commandPool);
+    _renderer.init(_vmaManager, _vkContext, _swapchain, _commandPool);
 
     backend_init(width, height);
 
     _editorUI.init(
+        _vmaManager,
         _vkContext,
         _swapchain,
         _commandPool,
@@ -214,6 +223,7 @@ int App::run() {
 }
 
 void App::cleanup() {
+    _vmaManager.shutdown();
     _editorUI.cleanup();
     backend_shutdown();
 

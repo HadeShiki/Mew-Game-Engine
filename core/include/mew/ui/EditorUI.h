@@ -20,6 +20,8 @@
 #include "imgui-theme/mew-theme.h"
 #include "imguizmo/ImGuizmo.h"
 
+#include "vma_wrapper.h"
+
 class EditorUI {
 public:
     EditorUI();
@@ -29,6 +31,7 @@ public:
     EditorUI& operator=(const EditorUI&) = delete;
 
     void init(
+        VmaManager& vmaManager,
         VkContext& context,
         Swapchain& swapchain,
         CommandPool& commandPool,
@@ -64,6 +67,7 @@ private:
     void createViewportTexture();
     void destroyViewportTexture();
 
+    VmaManager* _vmaManager;
     VkContext* _context;
     Swapchain* _swapchain;
     CommandPool* _commandPool;
@@ -82,7 +86,7 @@ private:
     char _entityNameBuffer[256];
 
     VkImage _viewportImage;
-    VkDeviceMemory _viewportImageMemory;
+    VmaAllocation _viewportImageAllocation;
     VkImageView _viewportImageView;
     VkSampler _viewportSampler;
     VkDescriptorSet _viewportDescriptorSet;
