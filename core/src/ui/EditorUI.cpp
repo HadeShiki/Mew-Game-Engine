@@ -36,6 +36,7 @@ void EditorUI::init(
     GLFWwindow* window,
     u32 imageCount
 ) {
+    (void)imageCount;
     _context = &context;
     _swapchain = &swapchain;
     _commandPool = &commandPool;
@@ -118,6 +119,7 @@ void EditorUI::cleanup() {
 }
 
 void EditorUI::newFrame(GLFWwindow* window) {
+    (void)window;
     ImGui_ImplVulkan_NewFrame();
     ImGui_ImplGlfw_NewFrame();
     ImGui::NewFrame();

@@ -120,7 +120,7 @@ bool App::init() {
         _swapchain,
         _commandPool,
         _renderer.renderPass(),
-        _window.nativeHandle(),
+        static_cast<GLFWwindow*>(_window.nativeHandle()),
         static_cast<u32>(_swapchain.images().size())
     );
 
@@ -151,6 +151,7 @@ int App::run() {
             _editorUI.update();
 
             u32 imageIndex = _renderer.beginFrame();
+            (void)imageIndex;
 
             uint32_t count = backend_copy_transforms(_backendTransforms, 4096);
             _backendEntityCount = count;
