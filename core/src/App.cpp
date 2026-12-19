@@ -13,6 +13,9 @@
 #include <vulkan/vulkan.hpp>
 #include <stdexcept>
 #include <vector>
+#include <algorithm>
+#include <chrono>
+#include <thread>
 
 App::App()
     : _instance(nullptr)
@@ -120,11 +123,16 @@ bool App::init() {
 }
 
 int App::run() {
+    const f64 fixedDelta = 1.0 / 60.0;
+
     while (!_window.shouldClose() && _running) {
-        _clock.tick();
+        auto frameStart = std::chrono::high_resolution_clock::now();
+
         _window.pollEvents();
 
-        const f32 fixedDelta = 1.0f / 60.0f;
+        _clock.tick();
+
+        bool updated = false;
         while (_clock.shouldFixedUpdate(fixedDelta)) {
             _clock.consumeFixed(fixedDelta);
             _ecs.updateTransforms();
@@ -135,12 +143,23 @@ int App::run() {
             }
             auto& transform = _ecs.getTransform(_spriteEntity);
             transform.rotation = _rotation;
+            updated = true;
         }
 
-        static_cast<void>(_renderer.beginFrame());
-        auto& transform = _ecs.getTransform(_spriteEntity);
-        _renderer.drawQuad(transform.position, transform.scale, transform.rotation, { 1.0f, 1.0f, 1.0f, 1.0f });
-        _renderer.endFrame();
+        if (updated) {
+            static_cast<void>(_renderer.beginFrame());
+            auto& transform = _ecs.getTransform(_spriteEntity);
+            _renderer.drawQuad(transform.position, transform.scale, transform.rotation, { 1.0f, 1.0f, 1.0f, 1.0f });
+            _renderer.endFrame();
+            std::this_thread::yield();
+        }
+
+        auto frameEnd = std::chrono::high_resolution_clock::now();
+        f64 elapsed = std::chrono::duration<f64>(frameEnd - frameStart).count();
+        f64 sleepTime = fixedDelta - elapsed;
+        if (sleepTime > 0.001) {
+            glfwWaitEventsTimeout(sleepTime);
+        }
     }
 
     return 0;

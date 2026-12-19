@@ -30,3 +30,10 @@ bool Clock::shouldFixedUpdate(f64 fixedDelta) const {
 void Clock::consumeFixed(f64 fixedDelta) {
     _accumulator -= fixedDelta;
 }
+
+f64 Clock::timeUntilFixedUpdate(f64 fixedDelta) const {
+    if (_accumulator >= fixedDelta) {
+        return 0.0;
+    }
+    return fixedDelta - _accumulator;
+}

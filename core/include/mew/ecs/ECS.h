@@ -40,8 +40,9 @@ public:
 private:
     void computeWorldMatrix(Entity entity);
 
-    std::unordered_map<Entity, Transform2D> _transforms;
-    std::vector<Entity> _alive;
+    std::vector<Entity> _entities;
+    std::unordered_map<Entity, u32> _entityIndex;
+    std::vector<Transform2D> _components;
     std::vector<Entity> _free;
     u32 _nextId;
 };

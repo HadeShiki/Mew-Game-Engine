@@ -29,12 +29,6 @@ void Swapchain::init(vk::Device device, vk::PhysicalDevice physicalDevice, VkSur
     }
 
     vk::PresentModeKHR presentMode = vk::PresentModeKHR::eFifo;
-    for (const auto& availablePresentMode : presentModes) {
-        if (availablePresentMode == vk::PresentModeKHR::eMailbox) {
-            presentMode = availablePresentMode;
-            break;
-        }
-    }
 
     vk::Extent2D extent;
     if (capabilities.currentExtent.width != UINT32_MAX) {
@@ -45,7 +39,7 @@ void Swapchain::init(vk::Device device, vk::PhysicalDevice physicalDevice, VkSur
         extent.height = std::clamp(extent.height, capabilities.minImageExtent.height, capabilities.maxImageExtent.height);
     }
 
-    u32 imageCount = capabilities.minImageCount + 1;
+    u32 imageCount = capabilities.minImageCount;
     if (capabilities.maxImageCount > 0 && imageCount > capabilities.maxImageCount) {
         imageCount = capabilities.maxImageCount;
     }

@@ -12,6 +12,7 @@ Renderer::Renderer()
     , _commandPool(nullptr)
     , _device(nullptr)
     , _currentImageIndex(0)
+    , _vertexBufferMapped(nullptr)
     , _initialized(false) {}
 
 Renderer::~Renderer() {
@@ -72,6 +73,10 @@ void Renderer::cleanup() {
     _uniformBufferMapped.clear();
 
     _device.destroyBuffer(_vertexBuffer);
+    if (_vertexBufferMapped) {
+        _device.unmapMemory(_vertexBufferMemory);
+        _vertexBufferMapped = nullptr;
+    }
     _device.freeMemory(_vertexBufferMemory);
 
     _initialized = false;
@@ -168,13 +173,7 @@ void Renderer::drawQuad(glm::vec2 position, glm::vec2 size, f32 rotation, glm::v
         v.position = glm::vec2(model * glm::vec4(v.position, 0.0f, 1.0f));
     }
 
-    void* data;
-    vk::Result mapResult = _device.mapMemory(_vertexBufferMemory, 0, sizeof(vertices), vk::MemoryMapFlags{}, &data);
-    if (mapResult != vk::Result::eSuccess) {
-        throw std::runtime_error("failed to map vertex buffer memory");
-    }
-    std::memcpy(data, vertices, sizeof(vertices));
-    _device.unmapMemory(_vertexBufferMemory);
+    std::memcpy(_vertexBufferMapped, vertices, sizeof(vertices));
 
     auto cmd = _frameResources.commandBuffer();
     cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, _pipelineLayout, 0, 1, &_descriptorSets[_currentImageIndex], 0, nullptr);
@@ -435,6 +434,11 @@ void Renderer::createVertexBuffer() {
 
     _vertexBufferMemory = _device.allocateMemory(allocInfo);
     _device.bindBufferMemory(_vertexBuffer, _vertexBufferMemory, 0);
+
+    vk::Result mapResult = _device.mapMemory(_vertexBufferMemory, 0, bufferSize, vk::MemoryMapFlags{}, &_vertexBufferMapped);
+    if (mapResult != vk::Result::eSuccess) {
+        throw std::runtime_error("failed to map vertex buffer memory");
+    }
 }
 
 void Renderer::createUniformBuffers() {

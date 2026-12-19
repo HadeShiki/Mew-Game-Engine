@@ -69,6 +69,7 @@ private:
 
     vk::Buffer _vertexBuffer;
     vk::DeviceMemory _vertexBufferMemory;
+    void* _vertexBufferMapped;
 
     std::vector<vk::Buffer> _uniformBuffers;
     std::vector<vk::DeviceMemory> _uniformBufferMemories;

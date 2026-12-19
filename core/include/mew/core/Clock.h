@@ -14,6 +14,7 @@ public:
     void tick();
     bool shouldFixedUpdate(f64 fixedDelta) const;
     void consumeFixed(f64 fixedDelta);
+    f64 timeUntilFixedUpdate(f64 fixedDelta) const;
 
 private:
     using clock = std::chrono::high_resolution_clock;
