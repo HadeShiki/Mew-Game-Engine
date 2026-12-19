@@ -19,6 +19,8 @@ build/
 build-*/
 .vscode
 
+backend/target/
+
 # AWS User-specific
 .idea/**/aws.xml
 

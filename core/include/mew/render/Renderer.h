@@ -37,6 +37,9 @@ public:
     void drawQuad(glm::vec2 position, glm::vec2 size, f32 rotation, glm::vec4 color);
     bool isValid() const;
 
+    VkRenderPass renderPass() const;
+    VkCommandBuffer currentCommandBuffer() const;
+
     Camera2D& camera();
 
 private:
@@ -76,6 +79,7 @@ private:
     std::vector<void*> _uniformBufferMapped;
 
     u32 _currentImageIndex;
+    VkCommandBuffer _currentCommandBuffer;
     Camera2D _camera;
     bool _initialized;
 };

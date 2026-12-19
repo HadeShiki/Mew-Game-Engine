@@ -16,8 +16,11 @@ FetchContent_MakeAvailable(glfw)
 
 include_directories(
     ${CMAKE_CURRENT_SOURCE_DIR}/include
+    ${CMAKE_SOURCE_DIR}/backend/src
     ${Vulkan_INCLUDE_DIRS}
     ${CMAKE_SOURCE_DIR}/external/glm
+    ${IMGUI_SRC}
+    ${IMGUI_BACKENDS}
 )
 
 add_executable(mew
@@ -35,16 +38,36 @@ add_executable(mew
     src/ECS.cpp
     src/resource/Resource.cpp
     src/App.cpp
+    src/ui/EditorUI.cpp
+
+    ${IMGUI_SRC}/imgui.cpp
+    ${IMGUI_SRC}/imgui_draw.cpp
+    ${IMGUI_SRC}/imgui_tables.cpp
+    ${IMGUI_SRC}/imgui_widgets.cpp
+
+    ${IMGUI_BACKENDS}/imgui_impl_glfw.cpp
+    ${IMGUI_BACKENDS}/imgui_impl_vulkan.cpp
 )
 
 target_link_libraries(mew
     PRIVATE
     Vulkan::Vulkan
     glfw
+    ${RUST_LIB_FILE}
 )
 
 if(MSVC)
     target_compile_options(mew PRIVATE /W4 /WX /permissive-)
 else()
     target_compile_options(mew PRIVATE -Wall -Wextra -Werror)
+endif()
+
+# Copy Rust DLL next to executable on Windows
+if(MSVC)
+    add_custom_command(TARGET mew POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            ${CMAKE_SOURCE_DIR}/backend/target/release/backend.dll
+            $<TARGET_FILE_DIR:mew>
+        COMMENT "Copying Rust backend DLL"
+    )
 endif()

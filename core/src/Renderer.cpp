@@ -1,6 +1,7 @@
 #include "mew/render/Renderer.h"
 #include "mew/core/Logger.h"
 
+#include <vulkan/vulkan.h>
 #include <cstring>
 #include <fstream>
 #include <stdexcept>
@@ -12,6 +13,7 @@ Renderer::Renderer()
     , _commandPool(nullptr)
     , _device(nullptr)
     , _currentImageIndex(0)
+    , _currentCommandBuffer(nullptr)
     , _vertexBufferMapped(nullptr)
     , _initialized(false) {}
 
@@ -98,6 +100,7 @@ u32 Renderer::beginFrame() {
     _currentImageIndex = imageIndex;
 
     auto cmd = _frameResources.commandBuffer();
+    _currentCommandBuffer = static_cast<VkCommandBuffer>(cmd);
     cmd.reset(vk::CommandBufferResetFlagBits::eReleaseResources);
 
     vk::CommandBufferBeginInfo beginInfo;
@@ -183,6 +186,14 @@ void Renderer::drawQuad(glm::vec2 position, glm::vec2 size, f32 rotation, glm::v
 
 bool Renderer::isValid() const {
     return _initialized;
+}
+
+VkRenderPass Renderer::renderPass() const {
+    return static_cast<VkRenderPass>(_renderPass);
+}
+
+VkCommandBuffer Renderer::currentCommandBuffer() const {
+    return _currentCommandBuffer;
 }
 
 Camera2D& Renderer::camera() {

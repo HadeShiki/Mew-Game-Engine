@@ -3,6 +3,9 @@
 #include "mew/core/Types.h"
 #include "mew/ecs/ECS.h"
 
+#include "mew/backend/backend.h"
+#include "mew/ui/EditorUI.h"
+
 #include <vulkan/vulkan.hpp>
 #include <GLFW/glfw3.h>
 
@@ -37,8 +40,12 @@ private:
 
     Renderer _renderer;
     ECS _ecs;
+    EditorUI _editorUI;
 
     Entity _spriteEntity;
     f32 _rotation;
     bool _running;
+
+    BackendTransform _backendTransforms[4096];
+    u32 _backendEntityCount;
 };

@@ -113,10 +113,16 @@ bool App::init() {
     _frameResources.init(_vkContext.device(), _commandPool.handle());
     _renderer.init(_vkContext, _swapchain, _commandPool);
 
-    _spriteEntity = _ecs.createEntity();
-    auto& transform = _ecs.addTransform(_spriteEntity);
-    transform.position = { static_cast<f32>(width) * 0.5f, static_cast<f32>(height) * 0.5f };
-    transform.scale = { 100.0f, 100.0f };
+    backend_init(width, height);
+
+    _editorUI.init(
+        _vkContext,
+        _swapchain,
+        _commandPool,
+        _renderer.renderPass(),
+        _window.nativeHandle(),
+        static_cast<u32>(_swapchain->images().size())
+    );
 
     _running = true;
     return true;
@@ -125,9 +131,10 @@ bool App::init() {
 int App::run() {
     const f64 fixedDelta = 1.0 / 60.0;
 
-    while (!_window.shouldClose() && _running) {
+    while (!_window.shouldClose() && _running && _editorUI.isOpen()) {
         auto frameStart = std::chrono::high_resolution_clock::now();
 
+        _editorUI.newFrame(_window.nativeHandle());
         _window.pollEvents();
 
         _clock.tick();
@@ -136,22 +143,30 @@ int App::run() {
         while (_clock.shouldFixedUpdate(fixedDelta)) {
             _clock.consumeFixed(fixedDelta);
             _ecs.updateTransforms();
-
-            _rotation += 0.02f;
-            if (_rotation > 6.28318530718f) {
-                _rotation -= 6.28318530718f;
-            }
-            auto& transform = _ecs.getTransform(_spriteEntity);
-            transform.rotation = _rotation;
+            backend_update(fixedDelta);
             updated = true;
         }
 
-        if (updated) {
-            static_cast<void>(_renderer.beginFrame());
-            auto& transform = _ecs.getTransform(_spriteEntity);
-            _renderer.drawQuad(transform.position, transform.scale, transform.rotation, { 1.0f, 1.0f, 1.0f, 1.0f });
+        if (updated || _editorUI.isOpen()) {
+            _editorUI.update();
+
+            u32 imageIndex = _renderer.beginFrame();
+
+            uint32_t count = backend_copy_transforms(_backendTransforms, 4096);
+            _backendEntityCount = count;
+
+            for (u32 i = 0; i < count; ++i) {
+                auto& t = _backendTransforms[i];
+                _renderer.drawQuad(
+                    {t.position_x, t.position_y},
+                    {t.scale_x, t.scale_y},
+                    t.rotation,
+                    {1.0f, 1.0f, 1.0f, 1.0f}
+                );
+            }
+
+            _editorUI.render(_renderer.currentCommandBuffer());
             _renderer.endFrame();
-            std::this_thread::yield();
         }
 
         auto frameEnd = std::chrono::high_resolution_clock::now();
@@ -159,6 +174,8 @@ int App::run() {
         f64 sleepTime = fixedDelta - elapsed;
         if (sleepTime > 0.001) {
             glfwWaitEventsTimeout(sleepTime);
+        } else {
+            glfwPollEvents();
         }
     }
 
@@ -166,6 +183,9 @@ int App::run() {
 }
 
 void App::cleanup() {
+    _editorUI.cleanup();
+    backend_shutdown();
+
     vk::Device device = _vkContext.device();
     device.waitIdle();
 

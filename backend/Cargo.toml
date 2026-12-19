@@ -3,9 +3,18 @@ name = "backend"
 version = "0.1.0"
 edition = "2024"
 
+[lib]
+crate-type = ["cdylib"]
+
 [dependencies]
 glam = "0.34.3"
-rapier3d = "0.36.1"
-polysmelt = "0.24.2"
-textflow = "0.2.0"
-thai-line-segmenter = "0.1.1"
+libc = "0.2.155"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+
+[profile.debug]
+opt-level = 0
