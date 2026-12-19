@@ -17,6 +17,7 @@ FetchContent_MakeAvailable(glfw)
 include_directories(
     ${CMAKE_CURRENT_SOURCE_DIR}/include
     ${CMAKE_SOURCE_DIR}/backend/src
+    ${CMAKE_SOURCE_DIR}/external
     ${Vulkan_INCLUDE_DIRS}
     ${CMAKE_SOURCE_DIR}/external/glm
     ${IMGUI_SRC}
@@ -48,6 +49,8 @@ add_executable(mew
 
     ${IMGUI_BACKENDS}/imgui_impl_glfw.cpp
     ${IMGUI_BACKENDS}/imgui_impl_vulkan.cpp
+
+    ${CMAKE_SOURCE_DIR}/external/imguizmo/ImGuizmo.cpp
 )
 
 target_link_libraries(mew

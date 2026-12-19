@@ -14,6 +14,7 @@ Renderer::Renderer()
     , _device(nullptr)
     , _currentImageIndex(0)
     , _currentCommandBuffer(nullptr)
+    , _viewportFramebuffer(VK_NULL_HANDLE)
     , _vertexBufferMapped(nullptr)
     , _initialized(false) {}
 
@@ -56,6 +57,10 @@ void Renderer::cleanup() {
     _device.destroyPipeline(_pipeline);
     _device.destroyPipelineLayout(_pipelineLayout);
     _device.destroyRenderPass(_renderPass);
+
+    if (_viewportFramebuffer != VK_NULL_HANDLE) {
+        _device.destroyFramebuffer(_viewportFramebuffer);
+    }
 
     for (auto& framebuffer : _framebuffers) {
         _device.destroyFramebuffer(framebuffer);
@@ -425,6 +430,76 @@ void Renderer::createFramebuffers() {
         framebufferInfo.layers = 1;
         _framebuffers[i] = _device.createFramebuffer(framebufferInfo);
     }
+}
+
+void Renderer::createViewportFramebuffer(VkDevice device, VkImageView imageView, VkExtent2D extent) {
+    VkImageView attachments[] = {imageView};
+    VkFramebufferCreateInfo framebufferInfo{};
+    framebufferInfo.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
+    framebufferInfo.renderPass = static_cast<VkRenderPass>(_renderPass);
+    framebufferInfo.attachmentCount = 1;
+    framebufferInfo.pAttachments = attachments;
+    framebufferInfo.width = extent.width;
+    framebufferInfo.height = extent.height;
+    framebufferInfo.layers = 1;
+
+    if (vkCreateFramebuffer(device, &framebufferInfo, nullptr, &_viewportFramebuffer) != VK_SUCCESS) {
+        throw std::runtime_error("failed to create viewport framebuffer");
+    }
+}
+
+void Renderer::renderQuadsToViewport(VkCommandBuffer cmd, VkFramebuffer framebuffer, VkExtent2D extent, VkImage image, const BackendTransformOutput* transforms, u32 count) {
+    VkCommandBuffer vkCmd = cmd;
+
+    VkImageMemoryBarrier barrier{};
+    barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+    barrier.srcAccessMask = 0;
+    barrier.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    barrier.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.image = image;
+    barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+
+    vkCmdPipelineBarrier(vkCmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
+
+    vk::RenderPassBeginInfo renderPassInfo;
+    renderPassInfo.renderPass = _renderPass;
+    renderPassInfo.framebuffer = vk::Framebuffer(framebuffer);
+    renderPassInfo.renderArea.offset = vk::Offset2D{0, 0};
+    renderPassInfo.renderArea.extent = vk::Extent2D{extent.width, extent.height};
+    std::array<float, 4> clearColor = {0.1f, 0.1f, 0.15f, 1.0f};
+    vk::ClearValue clearValue;
+    clearValue.color = vk::ClearColorValue(clearColor);
+    renderPassInfo.clearValueCount = 1;
+    renderPassInfo.pClearValues = &clearValue;
+
+    auto vkcmd = vk::CommandBuffer(vkCmd);
+    vkcmd.beginRenderPass(renderPassInfo, vk::SubpassContents::eInline);
+    vkcmd.bindPipeline(vk::PipelineBindPoint::eGraphics, _pipeline);
+    vkcmd.bindVertexBuffers(0, _vertexBuffer, vk::DeviceSize{0});
+
+    for (u32 i = 0; i < count; ++i) {
+        const auto& t = transforms[i];
+        glm::mat4 model = glm::translate(glm::mat4(1.0f), glm::vec3(t.position_x, t.position_y, t.position_z));
+        model = glm::scale(model, glm::vec3(16.0f, 16.0f, 1.0f));
+
+        glm::mat4 mvp = _camera.viewProjection() * model;
+        std::memcpy(_uniformBufferMapped[_currentImageIndex], &mvp, sizeof(mvp));
+
+        vkcmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, _pipelineLayout, 0, 1, &_descriptorSets[_currentImageIndex], 0, nullptr);
+        vkcmd.draw(4, 1, 0, 0);
+    }
+
+    vkcmd.endRenderPass();
+
+    barrier.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+    barrier.oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+
+    vkCmdPipelineBarrier(vkCmd, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
 }
 
 void Renderer::createVertexBuffer() {

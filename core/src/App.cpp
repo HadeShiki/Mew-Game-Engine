@@ -124,6 +124,12 @@ bool App::init() {
         static_cast<u32>(_swapchain.images().size())
     );
 
+    _renderer.createViewportFramebuffer(
+        static_cast<VkDevice>(_vkContext.device()),
+        _editorUI.viewportImageView(),
+        _editorUI.viewportSize()
+    );
+
     _running = true;
     return true;
 }
@@ -168,6 +174,30 @@ int App::run() {
 
             _editorUI.render(_renderer.currentCommandBuffer());
             _renderer.endFrame();
+
+            if (_editorUI.viewportImage() != VK_NULL_HANDLE) {
+                auto viewportCmd = _frameResources.commandBuffer();
+                viewportCmd.reset(vk::CommandBufferResetFlagBits::eReleaseResources);
+                vk::CommandBufferBeginInfo beginInfo;
+                viewportCmd.begin(beginInfo);
+
+                _renderer.renderQuadsToViewport(
+                    static_cast<VkCommandBuffer>(viewportCmd),
+                    _renderer.viewportFramebuffer(),
+                    _editorUI.viewportSize(),
+                    _editorUI.viewportImage(),
+                    _backendTransforms,
+                    count
+                );
+
+                viewportCmd.end();
+
+                vk::SubmitInfo submitInfo;
+                submitInfo.commandBufferCount = 1;
+                submitInfo.pCommandBuffers = &viewportCmd;
+                _vkContext.graphicsQueue().submit({submitInfo}, nullptr);
+                _vkContext.graphicsQueue().waitIdle();
+            }
         }
 
         auto frameEnd = std::chrono::high_resolution_clock::now();

@@ -6,6 +6,7 @@
 #include "mew/vulkan/CommandPool.h"
 #include "mew/vulkan/FrameResources.h"
 #include "mew/render/Camera2D.h"
+#include "mew/backend/backend.h"
 
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -39,6 +40,9 @@ public:
 
     VkRenderPass renderPass() const;
     VkCommandBuffer currentCommandBuffer() const;
+    VkFramebuffer viewportFramebuffer() const { return _viewportFramebuffer; }
+    void renderQuadsToViewport(VkCommandBuffer cmd, VkFramebuffer framebuffer, VkExtent2D extent, VkImage image, const BackendTransformOutput* transforms, u32 count);
+    void createViewportFramebuffer(VkDevice device, VkImageView imageView, VkExtent2D extent);
 
     Camera2D& camera();
 
@@ -66,6 +70,7 @@ private:
     vk::PipelineLayout _pipelineLayout;
     vk::Pipeline _pipeline;
     std::vector<vk::Framebuffer> _framebuffers;
+    VkFramebuffer _viewportFramebuffer;
     vk::DescriptorSetLayout _descriptorSetLayout;
     vk::DescriptorPool _descriptorPool;
     std::vector<vk::DescriptorSet> _descriptorSets;

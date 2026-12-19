@@ -15,6 +15,10 @@
 
 #include <string>
 #include <vector>
+#include <array>
+
+#include "imgui-theme/mew-theme.h"
+#include "imguizmo/ImGuizmo.h"
 
 class EditorUI {
 public:
@@ -39,8 +43,17 @@ public:
     void renderDrawData(VkCommandBuffer cmd);
 
     void update();
+    void renderViewport(VkCommandBuffer cmd, VkRenderPass renderPass, VkFramebuffer framebuffer, VkExtent2D extent);
 
     bool isOpen() const { return _open; }
+
+    VkDescriptorSet viewportDescriptorSet() const { return _viewportDescriptorSet; }
+    VkImageView viewportImageView() const { return _viewportImageView; }
+    VkImage viewportImage() const { return _viewportImage; }
+    VkExtent2D viewportSize() const { return _viewportSize; }
+
+    void saveLayout();
+    void loadLayout();
 
 private:
     void drawDockspace();
@@ -48,6 +61,8 @@ private:
     void drawInspectorWindow();
     void drawViewportWindow();
     void drawMenuBar();
+    void createViewportTexture();
+    void destroyViewportTexture();
 
     VkContext* _context;
     Swapchain* _swapchain;
@@ -65,4 +80,16 @@ private:
 
     u32 _selectedEntity;
     char _entityNameBuffer[256];
+
+    VkImage _viewportImage;
+    VkDeviceMemory _viewportImageMemory;
+    VkImageView _viewportImageView;
+    VkSampler _viewportSampler;
+    VkDescriptorSet _viewportDescriptorSet;
+    VkExtent2D _viewportSize;
+    bool _viewportTextureDirty;
+
+    int _gizmoOperation;
+    int _gizmoMode;
+    float _gizmoMatrix[16];
 };
