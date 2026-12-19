@@ -3,18 +3,38 @@
 #include <algorithm>
 #include <stdexcept>
 
-Swapchain::Swapchain() {}
+Swapchain::Swapchain()
+    : _surface(VK_NULL_HANDLE)
+    , _format(vk::Format::eUndefined)
+    , _extent{0, 0} {}
 
 Swapchain::~Swapchain() {
     cleanup();
 }
 
-void Swapchain::init(vk::Device device, vk::PhysicalDevice physicalDevice, VkSurfaceKHR surface, i32 width, i32 height, vk::SwapchainKHR oldSwapchain) {
-    _device = std::move(device);
+void Swapchain::init(vk::Device device, vk::PhysicalDevice physicalDevice, VkSurfaceKHR surface, i32 width, i32 height) {
+    _device = device;
+    _physicalDevice = physicalDevice;
+    _surface = surface;
+    create(width, height, nullptr);
+}
 
-    auto capabilities = physicalDevice.getSurfaceCapabilitiesKHR(surface);
-    auto formats = physicalDevice.getSurfaceFormatsKHR(surface);
-    auto presentModes = physicalDevice.getSurfacePresentModesKHR(surface);
+void Swapchain::recreate(i32 width, i32 height) {
+    destroyImageViews();
+    _images.clear();
+
+    vk::SwapchainKHR oldSwapchain = _swapchain;
+    create(width, height, oldSwapchain);
+
+    if (oldSwapchain) {
+        _device.destroySwapchainKHR(oldSwapchain);
+    }
+}
+
+void Swapchain::create(i32 width, i32 height, vk::SwapchainKHR oldSwapchain) {
+    auto capabilities = _physicalDevice.getSurfaceCapabilitiesKHR(_surface);
+    auto formats = _physicalDevice.getSurfaceFormatsKHR(_surface);
+    auto presentModes = _physicalDevice.getSurfacePresentModesKHR(_surface);
 
     if (formats.empty() || presentModes.empty()) {
         throw std::runtime_error("no suitable surface formats or present modes");
@@ -45,7 +65,7 @@ void Swapchain::init(vk::Device device, vk::PhysicalDevice physicalDevice, VkSur
     }
 
     vk::SwapchainCreateInfoKHR createInfo;
-    createInfo.surface = surface;
+    createInfo.surface = _surface;
     createInfo.minImageCount = imageCount;
     createInfo.imageFormat = surfaceFormat.format;
     createInfo.imageColorSpace = surfaceFormat.colorSpace;
@@ -88,13 +108,7 @@ void Swapchain::init(vk::Device device, vk::PhysicalDevice physicalDevice, VkSur
 }
 
 void Swapchain::cleanup() {
-    for (auto& imageView : _imageViews) {
-        if (imageView) {
-            _device.destroyImageView(imageView);
-            imageView = nullptr;
-        }
-    }
-    _imageViews.clear();
+    destroyImageViews();
     _images.clear();
 
     if (_swapchain) {
@@ -103,8 +117,19 @@ void Swapchain::cleanup() {
     }
 
     _device = nullptr;
+    _physicalDevice = nullptr;
+    _surface = VK_NULL_HANDLE;
     _format = vk::Format::eUndefined;
     _extent = vk::Extent2D{0, 0};
+}
+
+void Swapchain::destroyImageViews() {
+    for (auto& imageView : _imageViews) {
+        if (imageView) {
+            _device.destroyImageView(imageView);
+        }
+    }
+    _imageViews.clear();
 }
 
 vk::SwapchainKHR Swapchain::handle() const {

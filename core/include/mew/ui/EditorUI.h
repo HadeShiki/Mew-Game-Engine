@@ -31,6 +31,7 @@ public:
     EditorUI& operator=(const EditorUI&) = delete;
 
     void init(
+        VkInstance instance,
         VmaManager& vmaManager,
         VkContext& context,
         Swapchain& swapchain,

@@ -16,9 +16,12 @@ Renderer::Renderer()
     , _currentImageIndex(0)
     , _currentCommandBuffer(nullptr)
     , _viewportFramebuffer(VK_NULL_HANDLE)
+    , _viewportImageView(VK_NULL_HANDLE)
+    , _viewportExtent{0, 0}
     , _vertexBufferAllocation(VK_NULL_HANDLE)
     , _vertexBufferMapped(nullptr)
-    , _initialized(false) {}
+    , _initialized(false)
+    , _swapchainOutOfDate(false) {}
 
 Renderer::~Renderer() {
     cleanup();
@@ -61,9 +64,18 @@ void Renderer::cleanup() {
     _device.destroyPipelineLayout(_pipelineLayout);
     _device.destroyRenderPass(_renderPass);
 
+    for (auto renderPass : _retiredRenderPasses) {
+        _device.destroyRenderPass(renderPass);
+    }
+    _retiredRenderPasses.clear();
+
     if (_viewportFramebuffer != VK_NULL_HANDLE) {
         _device.destroyFramebuffer(_viewportFramebuffer);
+        _viewportFramebuffer = VK_NULL_HANDLE;
     }
+
+    _viewportImageView = VK_NULL_HANDLE;
+    _viewportExtent = vk::Extent2D{0, 0};
 
     for (auto& framebuffer : _framebuffers) {
         _device.destroyFramebuffer(framebuffer);
@@ -87,6 +99,67 @@ void Renderer::cleanup() {
     _vertexBufferAllocation = VK_NULL_HANDLE;
 
     _initialized = false;
+    _swapchainOutOfDate = false;
+}
+
+void Renderer::recreateSwapchain(u32 width, u32 height) {
+    if (!_initialized) {
+        return;
+    }
+
+    _device.waitIdle();
+
+    if (_viewportFramebuffer != VK_NULL_HANDLE) {
+        _device.destroyFramebuffer(_viewportFramebuffer);
+        _viewportFramebuffer = VK_NULL_HANDLE;
+    }
+
+    for (auto& framebuffer : _framebuffers) {
+        _device.destroyFramebuffer(framebuffer);
+    }
+    _framebuffers.clear();
+
+    _device.destroyPipeline(_pipeline);
+    _pipeline = nullptr;
+
+    for (size_t i = 0; i < _uniformBuffers.size(); ++i) {
+        _vmaManager->unmapMemory(_uniformBuffers[i].allocation);
+        _vmaManager->destroyBuffer(_uniformBuffers[i].buffer, _uniformBuffers[i].allocation);
+    }
+    _uniformBuffers.clear();
+    _uniformBufferMapped.clear();
+
+    _device.destroyDescriptorPool(_descriptorPool);
+    _descriptorPool = nullptr;
+    _descriptorSets.clear();
+
+    vk::Format oldFormat = _swapchain->format();
+    _swapchain->recreate(static_cast<i32>(width), static_cast<i32>(height));
+
+    if (_swapchain->format() != oldFormat) {
+        _retiredRenderPasses.push_back(_renderPass);
+        _renderPass = nullptr;
+        createRenderPass();
+    }
+
+    createGraphicsPipeline();
+    createFramebuffers();
+    createUniformBuffers();
+    createDescriptorPool();
+    createDescriptorSets();
+
+    _camera.setOrtho(0.0f, static_cast<f32>(_swapchain->extent().width), 0.0f, static_cast<f32>(_swapchain->extent().height));
+
+    if (_viewportImageView != VK_NULL_HANDLE) {
+        createViewportFramebuffer(static_cast<VkDevice>(_device), _viewportImageView, _viewportExtent);
+    }
+
+    _currentImageIndex = 0;
+    _swapchainOutOfDate = false;
+}
+
+bool Renderer::swapchainOutOfDate() const {
+    return _swapchainOutOfDate;
 }
 
 u32 Renderer::beginFrame() {
@@ -98,6 +171,10 @@ u32 Renderer::beginFrame() {
 
     u32 imageIndex = 0;
     auto result = _device.acquireNextImageKHR(_swapchain->handle(), ~0ULL, _frameResources.imageAvailableSemaphore(), nullptr, &imageIndex);
+    if (result == vk::Result::eErrorOutOfDateKHR) {
+        _swapchainOutOfDate = true;
+        return 0;
+    }
     if (result != vk::Result::eSuccess && result != vk::Result::eSuboptimalKHR) {
         throw std::runtime_error("failed to acquire swapchain image");
     }
@@ -159,7 +236,7 @@ void Renderer::endFrame() {
 
     auto presentResult = _context->graphicsQueue().presentKHR(presentInfo);
     if (presentResult == vk::Result::eErrorOutOfDateKHR || presentResult == vk::Result::eSuboptimalKHR) {
-        // Swapchain recreation omitted for now; will be handled in a later task.
+        _swapchainOutOfDate = true;
     }
 }
 
@@ -436,6 +513,9 @@ void Renderer::createViewportFramebuffer(VkDevice device, VkImageView imageView,
     if (vkCreateFramebuffer(device, &framebufferInfo, nullptr, &_viewportFramebuffer) != VK_SUCCESS) {
         throw std::runtime_error("failed to create viewport framebuffer");
     }
+
+    _viewportImageView = imageView;
+    _viewportExtent = extent;
 }
 
 void Renderer::renderQuadsToViewport(VkCommandBuffer cmd, VkFramebuffer framebuffer, VkExtent2D extent, VkImage image, const BackendTransformOutput* transforms, u32 count) {

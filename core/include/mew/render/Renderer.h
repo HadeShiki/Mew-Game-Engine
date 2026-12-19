@@ -34,6 +34,8 @@ public:
 
     void init(VmaManager& vmaManager, VkContext& context, Swapchain& swapchain, CommandPool& commandPool);
     void cleanup();
+    void recreateSwapchain(u32 width, u32 height);
+    bool swapchainOutOfDate() const;
 
     u32 beginFrame();
     void endFrame();
@@ -73,6 +75,8 @@ private:
     vk::Pipeline _pipeline;
     std::vector<vk::Framebuffer> _framebuffers;
     VkFramebuffer _viewportFramebuffer;
+    VkImageView _viewportImageView;
+    vk::Extent2D _viewportExtent;
     vk::DescriptorSetLayout _descriptorSetLayout;
     vk::DescriptorPool _descriptorPool;
     std::vector<vk::DescriptorSet> _descriptorSets;
@@ -92,4 +96,6 @@ private:
     VkCommandBuffer _currentCommandBuffer;
     Camera2D _camera;
     bool _initialized;
+    bool _swapchainOutOfDate;
+    std::vector<vk::RenderPass> _retiredRenderPasses;
 };

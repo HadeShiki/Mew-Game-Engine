@@ -124,6 +124,7 @@ bool App::init() {
     backend_init(width, height);
 
     _editorUI.init(
+        static_cast<VkInstance>(_instance),
         _vmaManager,
         _vkContext,
         _swapchain,
@@ -162,50 +163,61 @@ int App::run() {
             updated = true;
         }
 
-        if (updated || _editorUI.isOpen()) {
+        i32 windowWidth = _window.width();
+        i32 windowHeight = _window.height();
+        bool minimized = windowWidth <= 0 || windowHeight <= 0;
+
+        if (!minimized && (_renderer.swapchainOutOfDate()
+            || static_cast<u32>(windowWidth) != _swapchain.extent().width
+            || static_cast<u32>(windowHeight) != _swapchain.extent().height)) {
+            _renderer.recreateSwapchain(static_cast<u32>(windowWidth), static_cast<u32>(windowHeight));
+        }
+
+        if ((updated || _editorUI.isOpen()) && !minimized) {
             _editorUI.update();
 
-            u32 imageIndex = _renderer.beginFrame();
-            (void)imageIndex;
+            _renderer.beginFrame();
 
-            uint32_t count = backend_copy_transforms(_backendTransforms, 4096);
-            _backendEntityCount = count;
+            if (!_renderer.swapchainOutOfDate()) {
+                uint32_t count = backend_copy_transforms(_backendTransforms, 4096);
+                _backendEntityCount = count;
 
-            for (u32 i = 0; i < count; ++i) {
-                auto& t = _backendTransforms[i];
-                _renderer.drawQuad(
-                    {t.position_x, t.position_y},
-                    {16.0f, 16.0f},
-                    0.0f,
-                    {1.0f, 1.0f, 1.0f, 1.0f}
-                );
-            }
+                for (u32 i = 0; i < count; ++i) {
+                    auto& t = _backendTransforms[i];
+                    _renderer.drawQuad(
+                        {t.position_x, t.position_y},
+                        {16.0f, 16.0f},
+                        0.0f,
+                        {1.0f, 1.0f, 1.0f, 1.0f}
+                    );
+                }
 
-            _editorUI.render(_renderer.currentCommandBuffer());
-            _renderer.endFrame();
+                _editorUI.render(_renderer.currentCommandBuffer());
+                _renderer.endFrame();
 
-            if (_editorUI.viewportImage() != VK_NULL_HANDLE) {
-                auto viewportCmd = _frameResources.commandBuffer();
-                viewportCmd.reset(vk::CommandBufferResetFlagBits::eReleaseResources);
-                vk::CommandBufferBeginInfo beginInfo;
-                viewportCmd.begin(beginInfo);
+                if (_editorUI.viewportImage() != VK_NULL_HANDLE) {
+                    auto viewportCmd = _frameResources.commandBuffer();
+                    viewportCmd.reset(vk::CommandBufferResetFlagBits::eReleaseResources);
+                    vk::CommandBufferBeginInfo beginInfo;
+                    viewportCmd.begin(beginInfo);
 
-                _renderer.renderQuadsToViewport(
-                    static_cast<VkCommandBuffer>(viewportCmd),
-                    _renderer.viewportFramebuffer(),
-                    _editorUI.viewportSize(),
-                    _editorUI.viewportImage(),
-                    _backendTransforms,
-                    count
-                );
+                    _renderer.renderQuadsToViewport(
+                        static_cast<VkCommandBuffer>(viewportCmd),
+                        _renderer.viewportFramebuffer(),
+                        _editorUI.viewportSize(),
+                        _editorUI.viewportImage(),
+                        _backendTransforms,
+                        count
+                    );
 
-                viewportCmd.end();
+                    viewportCmd.end();
 
-                vk::SubmitInfo submitInfo;
-                submitInfo.commandBufferCount = 1;
-                submitInfo.pCommandBuffers = &viewportCmd;
-                _vkContext.graphicsQueue().submit({submitInfo}, nullptr);
-                _vkContext.graphicsQueue().waitIdle();
+                    vk::SubmitInfo submitInfo;
+                    submitInfo.commandBufferCount = 1;
+                    submitInfo.pCommandBuffers = &viewportCmd;
+                    _vkContext.graphicsQueue().submit({submitInfo}, nullptr);
+                    _vkContext.graphicsQueue().waitIdle();
+                }
             }
         }
 
@@ -223,17 +235,19 @@ int App::run() {
 }
 
 void App::cleanup() {
-    _vmaManager.shutdown();
+    if (_vkContext.device()) {
+        _vkContext.device().waitIdle();
+    }
+
     _editorUI.cleanup();
+    _renderer.cleanup();
     backend_shutdown();
 
-    vk::Device device = _vkContext.device();
-    device.waitIdle();
-
-    _renderer.cleanup();
     _frameResources.cleanup();
     _commandPool.cleanup();
     _swapchain.cleanup();
+
+    _vmaManager.shutdown();
 
     if (_surface) {
         _instance.destroySurfaceKHR(vk::SurfaceKHR(_surface));

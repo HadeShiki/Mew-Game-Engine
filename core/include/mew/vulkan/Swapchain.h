@@ -13,7 +13,8 @@ public:
     Swapchain(const Swapchain&) = delete;
     Swapchain& operator=(const Swapchain&) = delete;
 
-    void init(vk::Device device, vk::PhysicalDevice physicalDevice, VkSurfaceKHR surface, i32 width, i32 height, vk::SwapchainKHR oldSwapchain = nullptr);
+    void init(vk::Device device, vk::PhysicalDevice physicalDevice, VkSurfaceKHR surface, i32 width, i32 height);
+    void recreate(i32 width, i32 height);
     void cleanup();
 
     vk::SwapchainKHR handle() const;
@@ -23,7 +24,12 @@ public:
     const std::vector<vk::ImageView>& imageViews() const;
 
 private:
+    void create(i32 width, i32 height, vk::SwapchainKHR oldSwapchain);
+    void destroyImageViews();
+
     vk::Device _device;
+    vk::PhysicalDevice _physicalDevice;
+    VkSurfaceKHR _surface;
     vk::SwapchainKHR _swapchain;
     vk::Format _format;
     vk::Extent2D _extent;

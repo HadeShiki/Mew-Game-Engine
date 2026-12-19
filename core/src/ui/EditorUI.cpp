@@ -42,6 +42,7 @@ EditorUI::~EditorUI() {
 }
 
 void EditorUI::init(
+    VkInstance instance,
     VmaManager& vmaManager,
     VkContext& context,
     Swapchain& swapchain,
@@ -95,7 +96,7 @@ void EditorUI::init(
     }
 
     ImGui_ImplVulkan_InitInfo initInfo{};
-    initInfo.Instance = VK_NULL_HANDLE;
+    initInfo.Instance = instance;
     initInfo.PhysicalDevice = static_cast<VkPhysicalDevice>(_context->physicalDevice().operator VkPhysicalDevice());
     initInfo.Device = device;
     initInfo.Queue = static_cast<VkQueue>(_context->graphicsQueue().operator VkQueue());
