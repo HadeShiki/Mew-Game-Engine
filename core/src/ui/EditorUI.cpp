@@ -387,6 +387,7 @@ void EditorUI::drawDockspace() {
 }
 
 void EditorUI::drawHierarchyWindow() {
+    ImGui::SetNextWindowSize(ImVec2(300.0f, 400.0f), ImGuiCond_FirstUseEver);
     ImGui::Begin("Hierarchy", &_showHierarchy);
 
     if (ImGui::Button("Create Entity")) {
@@ -437,6 +438,7 @@ void EditorUI::drawHierarchyWindow() {
 }
 
 void EditorUI::drawInspectorWindow() {
+    ImGui::SetNextWindowSize(ImVec2(280.0f, 500.0f), ImGuiCond_FirstUseEver);
     ImGui::Begin("Inspector", &_showInspector);
 
     if (_selectedEntity == UINT32_MAX) {
