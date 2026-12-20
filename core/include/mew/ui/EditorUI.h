@@ -90,7 +90,6 @@ private:
     VkImage _viewportImage;
     VmaAllocation _viewportImageAllocation;
     VkImageView _viewportImageView;
-    VkSampler _viewportSampler;
     VkDescriptorSet _viewportDescriptorSet;
     VkExtent2D _viewportSize;
     bool _viewportTextureDirty;

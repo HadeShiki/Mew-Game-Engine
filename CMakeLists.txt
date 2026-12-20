@@ -7,8 +7,6 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-include(FetchContent)
-
 if(NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
 endif()
@@ -41,20 +39,7 @@ add_custom_command(
 
 add_custom_target(rust_backend ALL DEPENDS ${RUST_LIB_FILE} ${RUST_DLL_FILE})
 
-# Dear ImGui (docking now in master)
-FetchContent_Declare(
-    imgui
-    GIT_REPOSITORY https://github.com/ocornut/imgui.git
-    GIT_TAG        v1.91.4-docking
-)
-FetchContent_GetProperties(imgui)
-if(NOT imgui_POPULATED)
-    FetchContent_Populate(imgui)
-    set(IMGUI_SRC ${imgui_SOURCE_DIR})
-    set(IMGUI_BACKENDS ${imgui_SOURCE_DIR}/backends)
-else()
-    set(IMGUI_SRC ${imgui_SOURCE_DIR})
-    set(IMGUI_BACKENDS ${imgui_SOURCE_DIR}/backends)
-endif()
+set(IMGUI_SRC ${CMAKE_SOURCE_DIR}/external/imgui/imgui)
+set(IMGUI_BACKENDS ${IMGUI_SRC}/backends)
 
 add_subdirectory(core)

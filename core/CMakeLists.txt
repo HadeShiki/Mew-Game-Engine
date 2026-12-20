@@ -5,7 +5,7 @@ include(FetchContent)
 FetchContent_Declare(
     glfw
     GIT_REPOSITORY https://github.com/glfw/glfw.git
-    GIT_TAG        3.4
+    GIT_TAG        3.5.1
 )
 
 set(GLFW_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
@@ -48,6 +48,7 @@ add_executable(mew
     ${IMGUI_SRC}/imgui_draw.cpp
     ${IMGUI_SRC}/imgui_tables.cpp
     ${IMGUI_SRC}/imgui_widgets.cpp
+    ${IMGUI_SRC}/imgui_spectrum.cpp
 
     ${IMGUI_BACKENDS}/imgui_impl_glfw.cpp
     ${IMGUI_BACKENDS}/imgui_impl_vulkan.cpp

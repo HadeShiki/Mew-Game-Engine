@@ -24,7 +24,6 @@ EditorUI::EditorUI()
     , _viewportImage(VK_NULL_HANDLE)
     , _viewportImageAllocation(VK_NULL_HANDLE)
     , _viewportImageView(VK_NULL_HANDLE)
-    , _viewportSampler(VK_NULL_HANDLE)
     , _viewportDescriptorSet(VK_NULL_HANDLE)
     , _viewportSize{0, 0}
     , _viewportTextureDirty(true)
@@ -96,6 +95,7 @@ void EditorUI::init(
     }
 
     ImGui_ImplVulkan_InitInfo initInfo{};
+    initInfo.ApiVersion = VK_API_VERSION_1_3;
     initInfo.Instance = instance;
     initInfo.QueueFamily = _context->graphicsQueueFamily();
     initInfo.PhysicalDevice = static_cast<VkPhysicalDevice>(_context->physicalDevice().operator VkPhysicalDevice());
@@ -103,11 +103,11 @@ void EditorUI::init(
     initInfo.Queue = static_cast<VkQueue>(_context->graphicsQueue().operator VkQueue());
     initInfo.PipelineCache = VK_NULL_HANDLE;
     initInfo.DescriptorPool = _descriptorPool;
-    initInfo.RenderPass = static_cast<VkRenderPass>(_renderPass);
-    initInfo.Subpass = 0;
+    initInfo.PipelineInfoMain.RenderPass = static_cast<VkRenderPass>(_renderPass);
+    initInfo.PipelineInfoMain.Subpass = 0;
+    initInfo.PipelineInfoMain.MSAASamples = VK_SAMPLE_COUNT_1_BIT;
     initInfo.MinImageCount = static_cast<u32>(_swapchain->images().size());
     initInfo.ImageCount = static_cast<u32>(_swapchain->images().size());
-    initInfo.MSAASamples = VK_SAMPLE_COUNT_1_BIT;
 
     ImGui_ImplVulkan_Init(&initInfo);
 
@@ -182,76 +182,17 @@ void EditorUI::createViewportTexture() {
         throw std::runtime_error("failed to create viewport image view");
     }
 
-    VkSamplerCreateInfo samplerInfo{};
-    samplerInfo.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
-    samplerInfo.magFilter = VK_FILTER_LINEAR;
-    samplerInfo.minFilter = VK_FILTER_LINEAR;
-    samplerInfo.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-    samplerInfo.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-    samplerInfo.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-    samplerInfo.anisotropyEnable = VK_FALSE;
-    samplerInfo.borderColor = VK_BORDER_COLOR_FLOAT_OPAQUE_WHITE;
-    samplerInfo.compareEnable = VK_FALSE;
-    samplerInfo.compareOp = VK_COMPARE_OP_ALWAYS;
-    samplerInfo.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
-    samplerInfo.mipLodBias = 0.0f;
-    samplerInfo.maxAnisotropy = 1.0f;
-    samplerInfo.minLod = 0.0f;
-    samplerInfo.maxLod = 0.0f;
-
-    if (vkCreateSampler(device, &samplerInfo, nullptr, &_viewportSampler) != VK_SUCCESS) {
-        throw std::runtime_error("failed to create viewport sampler");
+    _viewportDescriptorSet = ImGui_ImplVulkan_AddTexture(_viewportImageView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    if (_viewportDescriptorSet == VK_NULL_HANDLE) {
+        throw std::runtime_error("failed to add viewport texture");
     }
-
-    VkDescriptorSetAllocateInfo allocInfoDS{};
-    allocInfoDS.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-    allocInfoDS.descriptorPool = _descriptorPool;
-    allocInfoDS.descriptorSetCount = 1;
-
-    VkDescriptorSetLayout layout;
-    VkDescriptorSetLayoutBinding binding{};
-    binding.binding = 0;
-    binding.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    binding.descriptorCount = 1;
-    binding.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
-
-    VkDescriptorSetLayoutCreateInfo layoutInfo{};
-    layoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-    layoutInfo.bindingCount = 1;
-    layoutInfo.pBindings = &binding;
-
-    if (vkCreateDescriptorSetLayout(device, &layoutInfo, nullptr, &layout) != VK_SUCCESS) {
-        throw std::runtime_error("failed to create viewport descriptor set layout");
-    }
-
-    allocInfoDS.pSetLayouts = &layout;
-
-    if (vkAllocateDescriptorSets(device, &allocInfoDS, &_viewportDescriptorSet) != VK_SUCCESS) {
-        throw std::runtime_error("failed to allocate viewport descriptor set");
-    }
-
-    VkDescriptorImageInfo imageInfoDS{};
-    imageInfoDS.sampler = _viewportSampler;
-    imageInfoDS.imageView = _viewportImageView;
-    imageInfoDS.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-
-    VkWriteDescriptorSet writeDS{};
-    writeDS.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    writeDS.dstSet = _viewportDescriptorSet;
-    writeDS.dstBinding = 0;
-    writeDS.dstArrayElement = 0;
-    writeDS.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    writeDS.descriptorCount = 1;
-    writeDS.pImageInfo = &imageInfoDS;
-
-    vkUpdateDescriptorSets(device, 1, &writeDS, 0, nullptr);
 }
 
 void EditorUI::destroyViewportTexture() {
     VkDevice device = _context->device().operator VkDevice();
-    if (_viewportSampler) {
-        vkDestroySampler(device, _viewportSampler, nullptr);
-        _viewportSampler = VK_NULL_HANDLE;
+    if (_viewportDescriptorSet) {
+        ImGui_ImplVulkan_RemoveTexture(_viewportDescriptorSet);
+        _viewportDescriptorSet = VK_NULL_HANDLE;
     }
     if (_viewportImageView) {
         vkDestroyImageView(device, _viewportImageView, nullptr);
@@ -262,7 +203,6 @@ void EditorUI::destroyViewportTexture() {
         _viewportImage = VK_NULL_HANDLE;
         _viewportImageAllocation = VK_NULL_HANDLE;
     }
-    _viewportDescriptorSet = VK_NULL_HANDLE;
     _viewportSize = {0, 0};
 }
 
