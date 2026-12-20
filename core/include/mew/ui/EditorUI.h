@@ -17,7 +17,7 @@
 #include <vector>
 #include <array>
 
-#include "imgui-theme/mew-theme.h"
+#include "imgui_theme/mew-theme.h"
 #include "imguizmo/ImGuizmo.h"
 
 #include "vma_wrapper.h"
@@ -43,6 +43,7 @@ public:
     void cleanup();
 
     void newFrame(GLFWwindow* window);
+    void endFrame();
     void render(VkCommandBuffer cmd);
     void renderDrawData(VkCommandBuffer cmd);
 

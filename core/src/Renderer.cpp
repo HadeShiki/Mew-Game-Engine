@@ -35,6 +35,7 @@ void Renderer::init(VmaManager& vmaManager, VkContext& context, Swapchain& swapc
     _device = context.device();
 
     createRenderPass();
+    createViewportRenderPass();
     createDescriptorSetLayout();
     createGraphicsPipeline();
     createFramebuffers();
@@ -63,6 +64,7 @@ void Renderer::cleanup() {
     _device.destroyPipeline(_pipeline);
     _device.destroyPipelineLayout(_pipelineLayout);
     _device.destroyRenderPass(_renderPass);
+    _device.destroyRenderPass(_viewportRenderPass);
 
     for (auto renderPass : _retiredRenderPasses) {
         _device.destroyRenderPass(renderPass);
@@ -138,8 +140,11 @@ void Renderer::recreateSwapchain(u32 width, u32 height) {
 
     if (_swapchain->format() != oldFormat) {
         _retiredRenderPasses.push_back(_renderPass);
+        _retiredRenderPasses.push_back(_viewportRenderPass);
         _renderPass = nullptr;
+        _viewportRenderPass = nullptr;
         createRenderPass();
+        createViewportRenderPass();
     }
 
     createGraphicsPipeline();
@@ -304,7 +309,7 @@ vk::ShaderModule Renderer::createShaderModule(const std::vector<char>& code) {
     return _device.createShaderModule(createInfo);
 }
 
-void Renderer::createRenderPass() {
+vk::RenderPass Renderer::buildRenderPass(vk::ImageLayout finalLayout) {
     vk::AttachmentDescription colorAttachment;
     colorAttachment.format = _swapchain->format();
     colorAttachment.samples = vk::SampleCountFlagBits::e1;
@@ -313,7 +318,7 @@ void Renderer::createRenderPass() {
     colorAttachment.stencilLoadOp = vk::AttachmentLoadOp::eDontCare;
     colorAttachment.stencilStoreOp = vk::AttachmentStoreOp::eDontCare;
     colorAttachment.initialLayout = vk::ImageLayout::eUndefined;
-    colorAttachment.finalLayout = vk::ImageLayout::ePresentSrcKHR;
+    colorAttachment.finalLayout = finalLayout;
 
     vk::AttachmentReference colorAttachmentRef;
     colorAttachmentRef.attachment = 0;
@@ -340,7 +345,15 @@ void Renderer::createRenderPass() {
     renderPassInfo.dependencyCount = 1;
     renderPassInfo.pDependencies = &dependency;
 
-    _renderPass = _device.createRenderPass(renderPassInfo);
+    return _device.createRenderPass(renderPassInfo);
+}
+
+void Renderer::createRenderPass() {
+    _renderPass = buildRenderPass(vk::ImageLayout::ePresentSrcKHR);
+}
+
+void Renderer::createViewportRenderPass() {
+    _viewportRenderPass = buildRenderPass(vk::ImageLayout::eColorAttachmentOptimal);
 }
 
 void Renderer::createDescriptorSetLayout() {
@@ -503,7 +516,7 @@ void Renderer::createViewportFramebuffer(VkDevice device, VkImageView imageView,
     VkImageView attachments[] = {imageView};
     VkFramebufferCreateInfo framebufferInfo{};
     framebufferInfo.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
-    framebufferInfo.renderPass = static_cast<VkRenderPass>(_renderPass);
+    framebufferInfo.renderPass = static_cast<VkRenderPass>(_viewportRenderPass);
     framebufferInfo.attachmentCount = 1;
     framebufferInfo.pAttachments = attachments;
     framebufferInfo.width = extent.width;
@@ -535,7 +548,7 @@ void Renderer::renderQuadsToViewport(VkCommandBuffer cmd, VkFramebuffer framebuf
     vkCmdPipelineBarrier(vkCmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
 
     vk::RenderPassBeginInfo renderPassInfo;
-    renderPassInfo.renderPass = _renderPass;
+    renderPassInfo.renderPass = _viewportRenderPass;
     renderPassInfo.framebuffer = vk::Framebuffer(framebuffer);
     renderPassInfo.renderArea.offset = vk::Offset2D{0, 0};
     renderPassInfo.renderArea.extent = vk::Extent2D{extent.width, extent.height};

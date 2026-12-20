@@ -150,7 +150,14 @@ int App::run() {
     while (!_window.shouldClose() && _running && _editorUI.isOpen()) {
         auto frameStart = std::chrono::high_resolution_clock::now();
 
-        _editorUI.newFrame(static_cast<GLFWwindow*>(_window.nativeHandle()));
+        i32 windowWidth = _window.width();
+        i32 windowHeight = _window.height();
+        bool minimized = windowWidth <= 0 || windowHeight <= 0;
+
+        bool frameStarted = !minimized;
+        if (frameStarted) {
+            _editorUI.newFrame(static_cast<GLFWwindow*>(_window.nativeHandle()));
+        }
         _window.pollEvents();
 
         _clock.tick();
@@ -163,9 +170,9 @@ int App::run() {
             updated = true;
         }
 
-        i32 windowWidth = _window.width();
-        i32 windowHeight = _window.height();
-        bool minimized = windowWidth <= 0 || windowHeight <= 0;
+        windowWidth = _window.width();
+        windowHeight = _window.height();
+        minimized = windowWidth <= 0 || windowHeight <= 0;
 
         if (!minimized && (_renderer.swapchainOutOfDate()
             || static_cast<u32>(windowWidth) != _swapchain.extent().width
@@ -194,6 +201,7 @@ int App::run() {
 
                 _editorUI.render(_renderer.currentCommandBuffer());
                 _renderer.endFrame();
+                _editorUI.renderDrawData(VK_NULL_HANDLE);
 
                 if (_editorUI.viewportImage() != VK_NULL_HANDLE) {
                     auto viewportCmd = _frameResources.commandBuffer();
@@ -218,7 +226,13 @@ int App::run() {
                     _vkContext.graphicsQueue().submit({submitInfo}, nullptr);
                     _vkContext.graphicsQueue().waitIdle();
                 }
+            } else {
+                _editorUI.endFrame();
+                _editorUI.renderDrawData(VK_NULL_HANDLE);
             }
+        } else if (frameStarted) {
+            _editorUI.endFrame();
+            _editorUI.renderDrawData(VK_NULL_HANDLE);
         }
 
         auto frameEnd = std::chrono::high_resolution_clock::now();

@@ -54,7 +54,9 @@ private:
     std::vector<char> readFile(const std::string& filename);
     vk::ShaderModule createShaderModule(const std::vector<char>& code);
 
+    vk::RenderPass buildRenderPass(vk::ImageLayout finalLayout);
     void createRenderPass();
+    void createViewportRenderPass();
     void createDescriptorSetLayout();
     void createGraphicsPipeline();
     void createFramebuffers();
@@ -71,6 +73,7 @@ private:
     FrameResources _frameResources;
 
     vk::RenderPass _renderPass;
+    vk::RenderPass _viewportRenderPass;
     vk::PipelineLayout _pipelineLayout;
     vk::Pipeline _pipeline;
     std::vector<vk::Framebuffer> _framebuffers;

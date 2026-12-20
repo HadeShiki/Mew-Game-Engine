@@ -97,6 +97,7 @@ void EditorUI::init(
 
     ImGui_ImplVulkan_InitInfo initInfo{};
     initInfo.Instance = instance;
+    initInfo.QueueFamily = _context->graphicsQueueFamily();
     initInfo.PhysicalDevice = static_cast<VkPhysicalDevice>(_context->physicalDevice().operator VkPhysicalDevice());
     initInfo.Device = device;
     initInfo.Queue = static_cast<VkQueue>(_context->graphicsQueue().operator VkQueue());
@@ -151,11 +152,12 @@ void EditorUI::createViewportTexture() {
     int w = extent.width > 0 ? extent.width : 1280;
     int h = extent.height > 0 ? extent.height : 720;
     _viewportSize = {static_cast<u32>(w), static_cast<u32>(h)};
+    VkFormat viewportFormat = static_cast<VkFormat>(_swapchain->format());
 
     VkImageCreateInfo imageInfo{};
     imageInfo.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
     imageInfo.imageType = VK_IMAGE_TYPE_2D;
-    imageInfo.format = VK_FORMAT_R8G8B8A8_UNORM;
+    imageInfo.format = viewportFormat;
     imageInfo.extent = {_viewportSize.width, _viewportSize.height, 1};
     imageInfo.mipLevels = 1;
     imageInfo.arrayLayers = 1;
@@ -173,7 +175,7 @@ void EditorUI::createViewportTexture() {
     viewInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
     viewInfo.image = _viewportImage;
     viewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
-    viewInfo.format = VK_FORMAT_R8G8B8A8_UNORM;
+    viewInfo.format = viewportFormat;
     viewInfo.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
 
     if (vkCreateImageView(device, &viewInfo, nullptr, &_viewportImageView) != VK_SUCCESS) {
@@ -222,6 +224,8 @@ void EditorUI::createViewportTexture() {
         throw std::runtime_error("failed to create viewport descriptor set layout");
     }
 
+    allocInfoDS.pSetLayouts = &layout;
+
     if (vkAllocateDescriptorSets(device, &allocInfoDS, &_viewportDescriptorSet) != VK_SUCCESS) {
         throw std::runtime_error("failed to allocate viewport descriptor set");
     }
@@ -267,6 +271,10 @@ void EditorUI::newFrame(GLFWwindow* window) {
     ImGui_ImplVulkan_NewFrame();
     ImGui_ImplGlfw_NewFrame();
     ImGui::NewFrame();
+}
+
+void EditorUI::endFrame() {
+    ImGui::EndFrame();
 }
 
 void EditorUI::render(VkCommandBuffer cmd) {
