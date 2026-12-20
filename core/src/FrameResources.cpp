@@ -1,60 +1,64 @@
 #include "mew/vulkan/FrameResources.h"
 
+#include <stdexcept>
+
 FrameResources::FrameResources() {}
 
 FrameResources::~FrameResources() {
     cleanup();
 }
 
-void FrameResources::init(vk::Device device, vk::CommandPool commandPool) {
-    _device = std::move(device);
-
-    vk::SemaphoreCreateInfo semaphoreInfo;
-    _imageAvailableSemaphore = _device.createSemaphore(semaphoreInfo);
-    _renderFinishedSemaphore = _device.createSemaphore(semaphoreInfo);
+void FrameResources::init(vk::Device device, vk::CommandPool commandPool, u32 frameCount) {
+    _device = device;
+    _frames.resize(frameCount);
 
     vk::FenceCreateInfo fenceInfo;
     fenceInfo.flags = vk::FenceCreateFlagBits::eSignaled;
-    _inFlightFence = _device.createFence(fenceInfo);
+
+    for (auto& frame : _frames) {
+        frame.inFlightFence = _device.createFence(fenceInfo);
+    }
 
     vk::CommandBufferAllocateInfo allocInfo;
     allocInfo.commandPool = commandPool;
     allocInfo.level = vk::CommandBufferLevel::ePrimary;
-    allocInfo.commandBufferCount = 1;
-    _commandBuffer = _device.allocateCommandBuffers(allocInfo)[0];
+    allocInfo.commandBufferCount = frameCount;
+
+    auto commandBuffers = _device.allocateCommandBuffers(allocInfo);
+    for (u32 i = 0; i < frameCount; ++i) {
+        _frames[i].commandBuffer = commandBuffers[i];
+    }
 }
 
 void FrameResources::cleanup() {
-    if (_commandBuffer) {
-        _commandBuffer = nullptr;
+    for (auto& frame : _frames) {
+        if (frame.inFlightFence) {
+            _device.destroyFence(frame.inFlightFence);
+        }
     }
-    if (_inFlightFence) {
-        _device.destroyFence(_inFlightFence);
-        _inFlightFence = nullptr;
-    }
-    if (_renderFinishedSemaphore) {
-        _device.destroySemaphore(_renderFinishedSemaphore);
-        _renderFinishedSemaphore = nullptr;
-    }
-    if (_imageAvailableSemaphore) {
-        _device.destroySemaphore(_imageAvailableSemaphore);
-        _imageAvailableSemaphore = nullptr;
-    }
+    _frames.clear();
     _device = nullptr;
 }
 
-vk::Semaphore FrameResources::imageAvailableSemaphore() const {
-    return _imageAvailableSemaphore;
+u32 FrameResources::frameCount() const {
+    return static_cast<u32>(_frames.size());
 }
 
-vk::Semaphore FrameResources::renderFinishedSemaphore() const {
-    return _renderFinishedSemaphore;
+void FrameResources::waitForFrame(u32 frameIndex) {
+    auto result = _device.waitForFences({_frames[frameIndex].inFlightFence}, VK_TRUE, ~0ULL);
+    if (result != vk::Result::eSuccess) {
+        throw std::runtime_error("failed to wait for fence");
+    }
 }
 
-vk::Fence FrameResources::inFlightFence() const {
-    return _inFlightFence;
+void FrameResources::resetFence(u32 frameIndex) {
+    _device.resetFences({_frames[frameIndex].inFlightFence});
 }
 
-vk::CommandBuffer FrameResources::commandBuffer() const {
-    return _commandBuffer;
+vk::Fence FrameResources::inFlightFence(u32 frameIndex) const {
+    return _frames[frameIndex].inFlightFence;
+}
+
+vk::CommandBuffer FrameResources::commandBuffer(u32 frameIndex) const {
+    return _frames[frameIndex].commandBuffer;
 }

@@ -118,7 +118,7 @@ bool App::init() {
     _swapchain.init(_vkContext.device(), _vkContext.physicalDevice(), _surface, width, height);
 
     _commandPool.init(_vkContext.device(), _vkContext.graphicsQueueFamily());
-    _frameResources.init(_vkContext.device(), _commandPool.handle());
+    _frameResources.init(_vkContext.device(), _commandPool.handle(), 1);
     _renderer.init(_vmaManager, _vkContext, _swapchain, _commandPool);
 
     backend_init(width, height);
@@ -204,7 +204,8 @@ int App::run() {
                 _editorUI.renderDrawData(VK_NULL_HANDLE);
 
                 if (_editorUI.viewportImage() != VK_NULL_HANDLE) {
-                    auto viewportCmd = _frameResources.commandBuffer();
+                    _frameResources.waitForFrame(0);
+                    auto viewportCmd = _frameResources.commandBuffer(0);
                     viewportCmd.reset(vk::CommandBufferResetFlagBits::eReleaseResources);
                     vk::CommandBufferBeginInfo beginInfo;
                     viewportCmd.begin(beginInfo);
@@ -223,8 +224,8 @@ int App::run() {
                     vk::SubmitInfo submitInfo;
                     submitInfo.commandBufferCount = 1;
                     submitInfo.pCommandBuffers = &viewportCmd;
-                    _vkContext.graphicsQueue().submit({submitInfo}, nullptr);
-                    _vkContext.graphicsQueue().waitIdle();
+                    _frameResources.resetFence(0);
+                    _vkContext.graphicsQueue().submit({submitInfo}, _frameResources.inFlightFence(0));
                 }
             } else {
                 _editorUI.endFrame();

@@ -26,6 +26,9 @@ struct UniformBufferObject {
 
 class Renderer {
 public:
+    static constexpr u32 MAX_FRAMES_IN_FLIGHT = 2;
+    static constexpr u32 MAX_QUADS_PER_FRAME = 4096;
+
     Renderer();
     ~Renderer();
 
@@ -60,10 +63,12 @@ private:
     void createDescriptorSetLayout();
     void createGraphicsPipeline();
     void createFramebuffers();
-    void createVertexBuffer();
+    void createVertexBuffers();
     void createUniformBuffers();
     void createDescriptorPool();
     void createDescriptorSets();
+    void createSyncObjects();
+    void destroySyncObjects();
 
     VmaManager* _vmaManager;
     VkContext* _context;
@@ -71,6 +76,8 @@ private:
     CommandPool* _commandPool;
     vk::Device _device;
     FrameResources _frameResources;
+    std::vector<vk::Semaphore> _imageAvailableSemaphores;
+    std::vector<vk::Semaphore> _renderFinishedSemaphores;
 
     vk::RenderPass _renderPass;
     vk::RenderPass _viewportRenderPass;
@@ -84,17 +91,24 @@ private:
     vk::DescriptorPool _descriptorPool;
     std::vector<vk::DescriptorSet> _descriptorSets;
 
-    vk::Buffer _vertexBuffer;
-    VmaAllocation _vertexBufferAllocation;
-    void* _vertexBufferMapped;
-
-    struct UniformBufferAlloc {
+    struct BufferAlloc {
         vk::Buffer buffer;
         VmaAllocation allocation;
     };
-    std::vector<UniformBufferAlloc> _uniformBuffers;
-    std::vector<void*> _uniformBufferMapped;
 
+    std::vector<BufferAlloc> _vertexBuffers;
+    std::vector<void*> _vertexBufferMapped;
+    BufferAlloc _viewportVertexBuffer;
+    void* _viewportVertexBufferMapped;
+
+    std::vector<BufferAlloc> _uniformBuffers;
+    std::vector<void*> _uniformBufferMapped;
+    BufferAlloc _viewportUniformBuffer;
+    void* _viewportUniformBufferMapped;
+    vk::DescriptorSet _viewportDescriptorSet;
+
+    u32 _currentFrameQuadCount;
+    u32 _currentFrameIndex;
     u32 _currentImageIndex;
     VkCommandBuffer _currentCommandBuffer;
     Camera2D _camera;

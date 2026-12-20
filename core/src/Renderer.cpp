@@ -3,6 +3,7 @@
 
 #include <vulkan/vulkan.h>
 #include <cstring>
+#include <cmath>
 #include <fstream>
 #include <stdexcept>
 #include <array>
@@ -18,8 +19,13 @@ Renderer::Renderer()
     , _viewportFramebuffer(VK_NULL_HANDLE)
     , _viewportImageView(VK_NULL_HANDLE)
     , _viewportExtent{0, 0}
-    , _vertexBufferAllocation(VK_NULL_HANDLE)
-    , _vertexBufferMapped(nullptr)
+    , _viewportVertexBuffer{}
+    , _viewportVertexBufferMapped(nullptr)
+    , _viewportUniformBuffer{}
+    , _viewportUniformBufferMapped(nullptr)
+    , _viewportDescriptorSet(nullptr)
+    , _currentFrameQuadCount(0)
+    , _currentFrameIndex(0)
     , _initialized(false)
     , _swapchainOutOfDate(false) {}
 
@@ -39,12 +45,13 @@ void Renderer::init(VmaManager& vmaManager, VkContext& context, Swapchain& swapc
     createDescriptorSetLayout();
     createGraphicsPipeline();
     createFramebuffers();
-    createVertexBuffer();
+    createVertexBuffers();
     createUniformBuffers();
     createDescriptorPool();
     createDescriptorSets();
 
-    _frameResources.init(_device, _commandPool->handle());
+    _frameResources.init(_device, _commandPool->handle(), MAX_FRAMES_IN_FLIGHT);
+    createSyncObjects();
 
     _camera.setOrtho(0.0f, static_cast<f32>(_swapchain->extent().width), 0.0f, static_cast<f32>(_swapchain->extent().height));
     _camera.setPosition(glm::vec2(0.0f));
@@ -60,6 +67,7 @@ void Renderer::cleanup() {
     _device.waitIdle();
 
     _frameResources.cleanup();
+    destroySyncObjects();
 
     _device.destroyPipeline(_pipeline);
     _device.destroyPipelineLayout(_pipelineLayout);
@@ -94,12 +102,29 @@ void Renderer::cleanup() {
     _uniformBuffers.clear();
     _uniformBufferMapped.clear();
 
-    _vmaManager->unmapMemory(_vertexBufferAllocation);
-    _vertexBufferMapped = nullptr;
-    _vmaManager->destroyBuffer(_vertexBuffer, _vertexBufferAllocation);
-    _vertexBuffer = VK_NULL_HANDLE;
-    _vertexBufferAllocation = VK_NULL_HANDLE;
+    if (_viewportUniformBuffer.buffer != VK_NULL_HANDLE) {
+        _vmaManager->unmapMemory(_viewportUniformBuffer.allocation);
+        _vmaManager->destroyBuffer(_viewportUniformBuffer.buffer, _viewportUniformBuffer.allocation);
+        _viewportUniformBuffer = {};
+        _viewportUniformBufferMapped = nullptr;
+    }
+    _viewportDescriptorSet = nullptr;
 
+    for (size_t i = 0; i < _vertexBuffers.size(); ++i) {
+        _vmaManager->unmapMemory(_vertexBuffers[i].allocation);
+        _vmaManager->destroyBuffer(_vertexBuffers[i].buffer, _vertexBuffers[i].allocation);
+    }
+    _vertexBuffers.clear();
+    _vertexBufferMapped.clear();
+
+    if (_viewportVertexBuffer.buffer != VK_NULL_HANDLE) {
+        _vmaManager->unmapMemory(_viewportVertexBuffer.allocation);
+        _vmaManager->destroyBuffer(_viewportVertexBuffer.buffer, _viewportVertexBuffer.allocation);
+        _viewportVertexBuffer = {};
+        _viewportVertexBufferMapped = nullptr;
+    }
+
+    _currentFrameQuadCount = 0;
     _initialized = false;
     _swapchainOutOfDate = false;
 }
@@ -131,12 +156,23 @@ void Renderer::recreateSwapchain(u32 width, u32 height) {
     _uniformBuffers.clear();
     _uniformBufferMapped.clear();
 
+    if (_viewportUniformBuffer.buffer != VK_NULL_HANDLE) {
+        _vmaManager->unmapMemory(_viewportUniformBuffer.allocation);
+        _vmaManager->destroyBuffer(_viewportUniformBuffer.buffer, _viewportUniformBuffer.allocation);
+        _viewportUniformBuffer = {};
+        _viewportUniformBufferMapped = nullptr;
+    }
+
     _device.destroyDescriptorPool(_descriptorPool);
     _descriptorPool = nullptr;
     _descriptorSets.clear();
+    _viewportDescriptorSet = nullptr;
+
+    destroySyncObjects();
 
     vk::Format oldFormat = _swapchain->format();
     _swapchain->recreate(static_cast<i32>(width), static_cast<i32>(height));
+    createSyncObjects();
 
     if (_swapchain->format() != oldFormat) {
         _retiredRenderPasses.push_back(_renderPass);
@@ -168,14 +204,12 @@ bool Renderer::swapchainOutOfDate() const {
 }
 
 u32 Renderer::beginFrame() {
-    auto waitResult = _device.waitForFences({_frameResources.inFlightFence()}, VK_TRUE, ~0ULL);
-    if (waitResult != vk::Result::eSuccess && waitResult != vk::Result::eTimeout) {
-        throw std::runtime_error("failed to wait for fence");
-    }
-    _device.resetFences({_frameResources.inFlightFence()});
+    _currentFrameIndex = (_currentFrameIndex + 1) % MAX_FRAMES_IN_FLIGHT;
+    u32 frame = _currentFrameIndex;
+    _frameResources.waitForFrame(frame);
 
     u32 imageIndex = 0;
-    auto result = _device.acquireNextImageKHR(_swapchain->handle(), ~0ULL, _frameResources.imageAvailableSemaphore(), nullptr, &imageIndex);
+    auto result = _device.acquireNextImageKHR(_swapchain->handle(), ~0ULL, _imageAvailableSemaphores[frame], nullptr, &imageIndex);
     if (result == vk::Result::eErrorOutOfDateKHR) {
         _swapchainOutOfDate = true;
         return 0;
@@ -186,7 +220,7 @@ u32 Renderer::beginFrame() {
 
     _currentImageIndex = imageIndex;
 
-    auto cmd = _frameResources.commandBuffer();
+    auto cmd = _frameResources.commandBuffer(frame);
     _currentCommandBuffer = static_cast<VkCommandBuffer>(cmd);
     cmd.reset(vk::CommandBufferResetFlagBits::eReleaseResources);
 
@@ -206,18 +240,24 @@ u32 Renderer::beginFrame() {
 
     cmd.beginRenderPass(renderPassInfo, vk::SubpassContents::eInline);
     cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, _pipeline);
-    cmd.bindVertexBuffers(0, _vertexBuffer, vk::DeviceSize{0});
+    cmd.bindVertexBuffers(0, _vertexBuffers[frame].buffer, vk::DeviceSize{0});
+    cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, _pipelineLayout, 0, 1, &_descriptorSets[imageIndex], 0, nullptr);
+
+    glm::mat4 viewProjection = _camera.viewProjection();
+    std::memcpy(_uniformBufferMapped[imageIndex], &viewProjection, sizeof(viewProjection));
+    _currentFrameQuadCount = 0;
 
     return imageIndex;
 }
 
 void Renderer::endFrame() {
-    auto cmd = _frameResources.commandBuffer();
+    u32 frame = _currentFrameIndex;
+    auto cmd = _frameResources.commandBuffer(frame);
     cmd.endRenderPass();
     cmd.end();
 
-    vk::Semaphore imageAvailable = _frameResources.imageAvailableSemaphore();
-    vk::Semaphore renderFinished = _frameResources.renderFinishedSemaphore();
+    vk::Semaphore imageAvailable = _imageAvailableSemaphores[frame];
+    vk::Semaphore renderFinished = _renderFinishedSemaphores[_currentImageIndex];
 
     vk::PipelineStageFlags waitStages[] = {vk::PipelineStageFlagBits::eColorAttachmentOutput};
     vk::SubmitInfo submitInfo;
@@ -229,7 +269,11 @@ void Renderer::endFrame() {
     submitInfo.signalSemaphoreCount = 1;
     submitInfo.pSignalSemaphores = &renderFinished;
 
-    _context->graphicsQueue().submit({submitInfo}, _frameResources.inFlightFence());
+    _vmaManager->flushAllocation(_uniformBuffers[_currentImageIndex].allocation);
+    _vmaManager->flushAllocation(_vertexBuffers[frame].allocation);
+
+    _frameResources.resetFence(frame);
+    _context->graphicsQueue().submit({submitInfo}, _frameResources.inFlightFence(frame));
 
     vk::PresentInfoKHR presentInfo;
     presentInfo.waitSemaphoreCount = 1;
@@ -245,30 +289,61 @@ void Renderer::endFrame() {
     }
 }
 
-void Renderer::drawQuad(glm::vec2 position, glm::vec2 size, f32 rotation, glm::vec4 color) {
-    glm::mat4 model = glm::translate(glm::mat4(1.0f), glm::vec3(position, 0.0f));
-    model = glm::rotate(model, rotation, glm::vec3(0.0f, 0.0f, 1.0f));
-    model = glm::scale(model, glm::vec3(size, 1.0f));
+void Renderer::createSyncObjects() {
+    vk::SemaphoreCreateInfo semaphoreInfo;
 
-    glm::mat4 mvp = _camera.viewProjection() * model;
-    std::memcpy(_uniformBufferMapped[_currentImageIndex], &mvp, sizeof(mvp));
-
-    Vertex vertices[4] = {
-        {glm::vec2(-0.5f, -0.5f), color},
-        {glm::vec2(0.5f, -0.5f), color},
-        {glm::vec2(0.5f, 0.5f), color},
-        {glm::vec2(-0.5f, 0.5f), color},
-    };
-    for (auto& v : vertices) {
-        v.position = glm::vec2(model * glm::vec4(v.position, 0.0f, 1.0f));
+    _imageAvailableSemaphores.resize(MAX_FRAMES_IN_FLIGHT);
+    for (auto& semaphore : _imageAvailableSemaphores) {
+        semaphore = _device.createSemaphore(semaphoreInfo);
     }
 
-    std::memcpy(_vertexBufferMapped, vertices, sizeof(vertices));
+    _renderFinishedSemaphores.resize(_swapchain->images().size());
+    for (auto& semaphore : _renderFinishedSemaphores) {
+        semaphore = _device.createSemaphore(semaphoreInfo);
+    }
+}
 
-    auto cmd = _frameResources.commandBuffer();
-    cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, _pipelineLayout, 0, 1, &_descriptorSets[_currentImageIndex], 0, nullptr);
-    cmd.bindVertexBuffers(0, _vertexBuffer, vk::DeviceSize{0});
-    cmd.draw(4, 1, 0, 0);
+void Renderer::destroySyncObjects() {
+    for (auto semaphore : _imageAvailableSemaphores) {
+        if (semaphore) {
+            _device.destroySemaphore(semaphore);
+        }
+    }
+    _imageAvailableSemaphores.clear();
+
+    for (auto semaphore : _renderFinishedSemaphores) {
+        if (semaphore) {
+            _device.destroySemaphore(semaphore);
+        }
+    }
+    _renderFinishedSemaphores.clear();
+}
+
+void Renderer::drawQuad(glm::vec2 position, glm::vec2 size, f32 rotation, glm::vec4 color) {
+    if (!_initialized || _currentFrameQuadCount >= MAX_QUADS_PER_FRAME) {
+        return;
+    }
+
+    f32 c = std::cos(rotation);
+    f32 s = std::sin(rotation);
+    glm::vec2 half = size * 0.5f;
+    glm::vec2 corners[4] = {
+        {-half.x, -half.y},
+        {half.x, -half.y},
+        {half.x, half.y},
+        {-half.x, half.y},
+    };
+
+    u32 firstVertex = _currentFrameQuadCount * 4;
+    Vertex* vertices = static_cast<Vertex*>(_vertexBufferMapped[_currentFrameIndex]) + firstVertex;
+    for (u32 i = 0; i < 4; ++i) {
+        glm::vec2 rotated{corners[i].x * c - corners[i].y * s, corners[i].x * s + corners[i].y * c};
+        vertices[i] = Vertex{position + rotated, color};
+    }
+
+    auto cmd = _frameResources.commandBuffer(_currentFrameIndex);
+    cmd.draw(4, 1, firstVertex, 0);
+    ++_currentFrameQuadCount;
 }
 
 bool Renderer::isValid() const {
@@ -558,22 +633,33 @@ void Renderer::renderQuadsToViewport(VkCommandBuffer cmd, VkFramebuffer framebuf
     renderPassInfo.clearValueCount = 1;
     renderPassInfo.pClearValues = &clearValue;
 
+    u32 quadCount = count > MAX_QUADS_PER_FRAME ? MAX_QUADS_PER_FRAME : count;
+    Vertex* vertices = static_cast<Vertex*>(_viewportVertexBufferMapped);
+    for (u32 i = 0; i < quadCount; ++i) {
+        const auto& t = transforms[i];
+        glm::vec2 center{t.position_x, t.position_y};
+        glm::vec2 half{8.0f, 8.0f};
+        vertices[i * 4 + 0] = Vertex{center + glm::vec2{-half.x, -half.y}, glm::vec4(1.0f)};
+        vertices[i * 4 + 1] = Vertex{center + glm::vec2{half.x, -half.y}, glm::vec4(1.0f)};
+        vertices[i * 4 + 2] = Vertex{center + glm::vec2{half.x, half.y}, glm::vec4(1.0f)};
+        vertices[i * 4 + 3] = Vertex{center + glm::vec2{-half.x, half.y}, glm::vec4(1.0f)};
+    }
+
+    glm::mat4 viewProjection = _camera.viewProjection();
+    std::memcpy(_viewportUniformBufferMapped, &viewProjection, sizeof(viewProjection));
+
     auto vkcmd = vk::CommandBuffer(vkCmd);
     vkcmd.beginRenderPass(renderPassInfo, vk::SubpassContents::eInline);
     vkcmd.bindPipeline(vk::PipelineBindPoint::eGraphics, _pipeline);
-    vkcmd.bindVertexBuffers(0, _vertexBuffer, vk::DeviceSize{0});
+    vkcmd.bindVertexBuffers(0, _viewportVertexBuffer.buffer, vk::DeviceSize{0});
+    vkcmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, _pipelineLayout, 0, 1, &_viewportDescriptorSet, 0, nullptr);
 
-    for (u32 i = 0; i < count; ++i) {
-        const auto& t = transforms[i];
-        glm::mat4 model = glm::translate(glm::mat4(1.0f), glm::vec3(t.position_x, t.position_y, t.position_z));
-        model = glm::scale(model, glm::vec3(16.0f, 16.0f, 1.0f));
-
-        glm::mat4 mvp = _camera.viewProjection() * model;
-        std::memcpy(_uniformBufferMapped[_currentImageIndex], &mvp, sizeof(mvp));
-
-        vkcmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, _pipelineLayout, 0, 1, &_descriptorSets[_currentImageIndex], 0, nullptr);
-        vkcmd.draw(4, 1, 0, 0);
+    for (u32 i = 0; i < quadCount; ++i) {
+        vkcmd.draw(4, 1, i * 4, 0);
     }
+
+    _vmaManager->flushAllocation(_viewportUniformBuffer.allocation);
+    _vmaManager->flushAllocation(_viewportVertexBuffer.allocation);
 
     vkcmd.endRenderPass();
 
@@ -585,20 +671,23 @@ void Renderer::renderQuadsToViewport(VkCommandBuffer cmd, VkFramebuffer framebuf
     vkCmdPipelineBarrier(vkCmd, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
 }
 
-void Renderer::createVertexBuffer() {
-    vk::DeviceSize bufferSize = sizeof(Vertex) * 4;
+void Renderer::createVertexBuffers() {
+    VkDeviceSize bufferSize = sizeof(Vertex) * 4 * MAX_QUADS_PER_FRAME;
 
-    VkBufferCreateInfo bufferInfo{};
-    bufferInfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-    bufferInfo.size = static_cast<VkDeviceSize>(bufferSize);
-    bufferInfo.usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
-    bufferInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    _vertexBuffers.resize(MAX_FRAMES_IN_FLIGHT);
+    _vertexBufferMapped.resize(MAX_FRAMES_IN_FLIGHT);
 
-    auto alloc = _vmaManager->createBuffer(bufferInfo.size, bufferInfo.usage, VMA_MEMORY_USAGE_CPU_TO_GPU);
-    _vertexBuffer = alloc.buffer;
-    _vertexBufferAllocation = alloc.allocation;
+    for (u32 i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i) {
+        auto alloc = _vmaManager->createBuffer(bufferSize, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, VMA_MEMORY_USAGE_CPU_TO_GPU);
+        _vertexBuffers[i].buffer = alloc.buffer;
+        _vertexBuffers[i].allocation = alloc.allocation;
+        _vertexBufferMapped[i] = _vmaManager->mapMemory(alloc.allocation);
+    }
 
-    _vertexBufferMapped = _vmaManager->mapMemory(_vertexBufferAllocation);
+    auto viewportAlloc = _vmaManager->createBuffer(bufferSize, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, VMA_MEMORY_USAGE_CPU_TO_GPU);
+    _viewportVertexBuffer.buffer = viewportAlloc.buffer;
+    _viewportVertexBuffer.allocation = viewportAlloc.allocation;
+    _viewportVertexBufferMapped = _vmaManager->mapMemory(viewportAlloc.allocation);
 }
 
 void Renderer::createUniformBuffers() {
@@ -621,30 +710,44 @@ void Renderer::createUniformBuffers() {
 
         _uniformBufferMapped[i] = _vmaManager->mapMemory(alloc.allocation);
     }
+
+    VkBufferCreateInfo viewportBufferInfo{};
+    viewportBufferInfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+    viewportBufferInfo.size = bufferSize;
+    viewportBufferInfo.usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
+    viewportBufferInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+
+    auto viewportAlloc = _vmaManager->createBuffer(viewportBufferInfo.size, viewportBufferInfo.usage, VMA_MEMORY_USAGE_CPU_TO_GPU);
+    _viewportUniformBuffer.buffer = viewportAlloc.buffer;
+    _viewportUniformBuffer.allocation = viewportAlloc.allocation;
+    _viewportUniformBufferMapped = _vmaManager->mapMemory(viewportAlloc.allocation);
 }
 
 void Renderer::createDescriptorPool() {
     auto imageCount = static_cast<u32>(_swapchain->imageViews().size());
     vk::DescriptorPoolSize poolSize;
     poolSize.type = vk::DescriptorType::eUniformBuffer;
-    poolSize.descriptorCount = imageCount;
+    poolSize.descriptorCount = imageCount + 1;
 
     vk::DescriptorPoolCreateInfo poolInfo;
     poolInfo.poolSizeCount = 1;
     poolInfo.pPoolSizes = &poolSize;
-    poolInfo.maxSets = imageCount;
+    poolInfo.maxSets = imageCount + 1;
 
     _descriptorPool = _device.createDescriptorPool(poolInfo);
 }
 
 void Renderer::createDescriptorSets() {
     auto imageCount = _swapchain->imageViews().size();
-    std::vector<vk::DescriptorSetLayout> layouts(imageCount, _descriptorSetLayout);
+    std::vector<vk::DescriptorSetLayout> layouts(imageCount + 1, _descriptorSetLayout);
     vk::DescriptorSetAllocateInfo allocInfo;
     allocInfo.descriptorPool = _descriptorPool;
-    allocInfo.descriptorSetCount = static_cast<u32>(imageCount);
+    allocInfo.descriptorSetCount = static_cast<u32>(imageCount + 1);
     allocInfo.pSetLayouts = layouts.data();
-    _descriptorSets = _device.allocateDescriptorSets(allocInfo);
+    auto sets = _device.allocateDescriptorSets(allocInfo);
+
+    _descriptorSets.assign(sets.begin(), sets.begin() + imageCount);
+    _viewportDescriptorSet = sets.back();
 
     for (size_t i = 0; i < imageCount; ++i) {
         vk::DescriptorBufferInfo bufferInfo;
@@ -662,4 +765,19 @@ void Renderer::createDescriptorSets() {
 
         _device.updateDescriptorSets(1, &descriptorWrite, 0, nullptr);
     }
+
+    vk::DescriptorBufferInfo viewportBufferInfo;
+    viewportBufferInfo.buffer = _viewportUniformBuffer.buffer;
+    viewportBufferInfo.offset = 0;
+    viewportBufferInfo.range = sizeof(UniformBufferObject);
+
+    vk::WriteDescriptorSet viewportWrite;
+    viewportWrite.dstSet = _viewportDescriptorSet;
+    viewportWrite.dstBinding = 0;
+    viewportWrite.dstArrayElement = 0;
+    viewportWrite.descriptorType = vk::DescriptorType::eUniformBuffer;
+    viewportWrite.descriptorCount = 1;
+    viewportWrite.pBufferInfo = &viewportBufferInfo;
+
+    _device.updateDescriptorSets(1, &viewportWrite, 0, nullptr);
 }
