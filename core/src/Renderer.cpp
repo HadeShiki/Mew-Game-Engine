@@ -18,12 +18,17 @@ Renderer::Renderer()
     , _currentCommandBuffer(nullptr)
     , _viewportFramebuffer(VK_NULL_HANDLE)
     , _viewportImageView(VK_NULL_HANDLE)
+    , _viewportDepthImage(VK_NULL_HANDLE)
+    , _viewportDepthImageView(VK_NULL_HANDLE)
+    , _viewportDepthAllocation(VK_NULL_HANDLE)
     , _viewportExtent{0, 0}
     , _viewportVertexBuffer{}
     , _viewportVertexBufferMapped(nullptr)
     , _viewportUniformBuffer{}
     , _viewportUniformBufferMapped(nullptr)
     , _viewportDescriptorSet(nullptr)
+    , _viewportPipeline(nullptr)
+    , _viewportPipelineLayout(nullptr)
     , _currentFrameQuadCount(0)
     , _currentFrameIndex(0)
     , _initialized(false)
@@ -71,6 +76,13 @@ void Renderer::cleanup() {
 
     _device.destroyPipeline(_pipeline);
     _device.destroyPipelineLayout(_pipelineLayout);
+
+    if (_viewportPipeline) {
+        _device.destroyPipeline(_viewportPipeline);
+    }
+    if (_viewportPipelineLayout) {
+        _device.destroyPipelineLayout(_viewportPipelineLayout);
+    }
     _device.destroyRenderPass(_renderPass);
     _device.destroyRenderPass(_viewportRenderPass);
 
@@ -82,6 +94,16 @@ void Renderer::cleanup() {
     if (_viewportFramebuffer != VK_NULL_HANDLE) {
         _device.destroyFramebuffer(_viewportFramebuffer);
         _viewportFramebuffer = VK_NULL_HANDLE;
+    }
+
+    if (_viewportDepthImageView) {
+        _device.destroyImageView(_viewportDepthImageView);
+        _viewportDepthImageView = VK_NULL_HANDLE;
+    }
+    if (_viewportDepthImage != VK_NULL_HANDLE) {
+        _vmaManager->destroyImage(_viewportDepthImage, _viewportDepthAllocation);
+        _viewportDepthImage = VK_NULL_HANDLE;
+        _viewportDepthAllocation = VK_NULL_HANDLE;
     }
 
     _viewportImageView = VK_NULL_HANDLE;
@@ -149,6 +171,15 @@ void Renderer::recreateSwapchain(u32 width, u32 height) {
     _device.destroyPipeline(_pipeline);
     _pipeline = nullptr;
 
+    if (_viewportPipeline) {
+        _device.destroyPipeline(_viewportPipeline);
+        _viewportPipeline = nullptr;
+    }
+    if (_viewportPipelineLayout) {
+        _device.destroyPipelineLayout(_viewportPipelineLayout);
+        _viewportPipelineLayout = nullptr;
+    }
+
     for (size_t i = 0; i < _uniformBuffers.size(); ++i) {
         _vmaManager->unmapMemory(_uniformBuffers[i].allocation);
         _vmaManager->destroyBuffer(_uniformBuffers[i].buffer, _uniformBuffers[i].allocation);
@@ -193,6 +224,9 @@ void Renderer::recreateSwapchain(u32 width, u32 height) {
 
     if (_viewportImageView != VK_NULL_HANDLE) {
         createViewportFramebuffer(static_cast<VkDevice>(_device), _viewportImageView, _viewportExtent);
+        if (_viewportPipeline == nullptr) {
+            createViewportPipeline();
+        }
     }
 
     _currentImageIndex = 0;
@@ -428,7 +462,58 @@ void Renderer::createRenderPass() {
 }
 
 void Renderer::createViewportRenderPass() {
-    _viewportRenderPass = buildRenderPass(vk::ImageLayout::eColorAttachmentOptimal);
+    vk::AttachmentDescription colorAttachment;
+    colorAttachment.format = _swapchain->format();
+    colorAttachment.samples = vk::SampleCountFlagBits::e1;
+    colorAttachment.loadOp = vk::AttachmentLoadOp::eClear;
+    colorAttachment.storeOp = vk::AttachmentStoreOp::eStore;
+    colorAttachment.stencilLoadOp = vk::AttachmentLoadOp::eDontCare;
+    colorAttachment.stencilStoreOp = vk::AttachmentStoreOp::eDontCare;
+    colorAttachment.initialLayout = vk::ImageLayout::eUndefined;
+    colorAttachment.finalLayout = vk::ImageLayout::eColorAttachmentOptimal;
+
+    vk::AttachmentDescription depthAttachment;
+    depthAttachment.format = vk::Format::eD32Sfloat;
+    depthAttachment.samples = vk::SampleCountFlagBits::e1;
+    depthAttachment.loadOp = vk::AttachmentLoadOp::eClear;
+    depthAttachment.storeOp = vk::AttachmentStoreOp::eDontCare;
+    depthAttachment.stencilLoadOp = vk::AttachmentLoadOp::eDontCare;
+    depthAttachment.stencilStoreOp = vk::AttachmentStoreOp::eDontCare;
+    depthAttachment.initialLayout = vk::ImageLayout::eUndefined;
+    depthAttachment.finalLayout = vk::ImageLayout::eDepthStencilAttachmentOptimal;
+
+    vk::AttachmentReference colorRef;
+    colorRef.attachment = 0;
+    colorRef.layout = vk::ImageLayout::eColorAttachmentOptimal;
+
+    vk::AttachmentReference depthRef;
+    depthRef.attachment = 1;
+    depthRef.layout = vk::ImageLayout::eDepthStencilAttachmentOptimal;
+
+    vk::SubpassDescription subpass;
+    subpass.pipelineBindPoint = vk::PipelineBindPoint::eGraphics;
+    subpass.colorAttachmentCount = 1;
+    subpass.pColorAttachments = &colorRef;
+    subpass.pDepthStencilAttachment = &depthRef;
+
+    vk::SubpassDependency dependency;
+    dependency.srcSubpass = VK_SUBPASS_EXTERNAL;
+    dependency.dstSubpass = 0;
+    dependency.srcStageMask = vk::PipelineStageFlagBits::eColorAttachmentOutput | vk::PipelineStageFlagBits::eEarlyFragmentTests;
+    dependency.srcAccessMask = {};
+    dependency.dstStageMask = vk::PipelineStageFlagBits::eColorAttachmentOutput | vk::PipelineStageFlagBits::eEarlyFragmentTests;
+    dependency.dstAccessMask = vk::AccessFlagBits::eColorAttachmentWrite | vk::AccessFlagBits::eDepthStencilAttachmentWrite;
+
+    std::array<vk::AttachmentDescription, 2> attachments = {colorAttachment, depthAttachment};
+    vk::RenderPassCreateInfo renderPassInfo;
+    renderPassInfo.attachmentCount = static_cast<u32>(attachments.size());
+    renderPassInfo.pAttachments = attachments.data();
+    renderPassInfo.subpassCount = 1;
+    renderPassInfo.pSubpasses = &subpass;
+    renderPassInfo.dependencyCount = 1;
+    renderPassInfo.pDependencies = &dependency;
+
+    _viewportRenderPass = _device.createRenderPass(renderPassInfo);
 }
 
 void Renderer::createDescriptorSetLayout() {
@@ -571,6 +656,127 @@ void Renderer::createGraphicsPipeline() {
     _device.destroyShaderModule(fragShaderModule);
 }
 
+void Renderer::createViewportPipeline() {
+    auto vertCode = readFile("shaders/cube.vert.spv");
+    auto fragCode = readFile("shaders/cube.frag.spv");
+
+    vk::ShaderModule vertShaderModule = createShaderModule(vertCode);
+    vk::ShaderModule fragShaderModule = createShaderModule(fragCode);
+
+    vk::PipelineShaderStageCreateInfo vertShaderStageInfo;
+    vertShaderStageInfo.stage = vk::ShaderStageFlagBits::eVertex;
+    vertShaderStageInfo.module = vertShaderModule;
+    vertShaderStageInfo.pName = "main";
+
+    vk::PipelineShaderStageCreateInfo fragShaderStageInfo;
+    fragShaderStageInfo.stage = vk::ShaderStageFlagBits::eFragment;
+    fragShaderStageInfo.module = fragShaderModule;
+    fragShaderStageInfo.pName = "main";
+
+    vk::PipelineShaderStageCreateInfo shaderStages[] = {vertShaderStageInfo, fragShaderStageInfo};
+
+    vk::VertexInputBindingDescription bindingDescription;
+    bindingDescription.binding = 0;
+    bindingDescription.stride = sizeof(Vertex3D);
+    bindingDescription.inputRate = vk::VertexInputRate::eVertex;
+
+    vk::VertexInputAttributeDescription attributeDescriptions[2];
+    attributeDescriptions[0].binding = 0;
+    attributeDescriptions[0].location = 0;
+    attributeDescriptions[0].format = vk::Format::eR32G32B32Sfloat;
+    attributeDescriptions[0].offset = offsetof(Vertex3D, position);
+    attributeDescriptions[1].binding = 0;
+    attributeDescriptions[1].location = 1;
+    attributeDescriptions[1].format = vk::Format::eR32G32B32A32Sfloat;
+    attributeDescriptions[1].offset = offsetof(Vertex3D, color);
+
+    vk::PipelineVertexInputStateCreateInfo vertexInputInfo;
+    vertexInputInfo.vertexBindingDescriptionCount = 1;
+    vertexInputInfo.pVertexBindingDescriptions = &bindingDescription;
+    vertexInputInfo.vertexAttributeDescriptionCount = 2;
+    vertexInputInfo.pVertexAttributeDescriptions = attributeDescriptions;
+
+    vk::PipelineInputAssemblyStateCreateInfo inputAssembly;
+    inputAssembly.topology = vk::PrimitiveTopology::eTriangleList;
+    inputAssembly.primitiveRestartEnable = VK_FALSE;
+
+    vk::Viewport viewport;
+    viewport.x = 0.0f;
+    viewport.y = 0.0f;
+    viewport.width = static_cast<f32>(_viewportExtent.width);
+    viewport.height = static_cast<f32>(_viewportExtent.height);
+    viewport.minDepth = 0.0f;
+    viewport.maxDepth = 1.0f;
+
+    vk::Rect2D scissor;
+    scissor.offset = vk::Offset2D{0, 0};
+    scissor.extent = vk::Extent2D{_viewportExtent.width, _viewportExtent.height};
+
+    vk::PipelineViewportStateCreateInfo viewportState;
+    viewportState.viewportCount = 1;
+    viewportState.pViewports = &viewport;
+    viewportState.scissorCount = 1;
+    viewportState.pScissors = &scissor;
+
+    vk::PipelineRasterizationStateCreateInfo rasterizer;
+    rasterizer.depthClampEnable = VK_FALSE;
+    rasterizer.rasterizerDiscardEnable = VK_FALSE;
+    rasterizer.polygonMode = vk::PolygonMode::eFill;
+    rasterizer.lineWidth = 1.0f;
+    rasterizer.cullMode = vk::CullModeFlagBits::eBack;
+    rasterizer.frontFace = vk::FrontFace::eCounterClockwise;
+    rasterizer.depthBiasEnable = VK_FALSE;
+
+    vk::PipelineMultisampleStateCreateInfo multisampling;
+    multisampling.sampleShadingEnable = VK_FALSE;
+    multisampling.rasterizationSamples = vk::SampleCountFlagBits::e1;
+
+    vk::PipelineDepthStencilStateCreateInfo depthStencil;
+    depthStencil.depthTestEnable = VK_TRUE;
+    depthStencil.depthWriteEnable = VK_TRUE;
+    depthStencil.depthCompareOp = vk::CompareOp::eLess;
+    depthStencil.depthBoundsTestEnable = VK_FALSE;
+    depthStencil.stencilTestEnable = VK_FALSE;
+
+    vk::PipelineColorBlendAttachmentState colorBlendAttachment;
+    colorBlendAttachment.colorWriteMask = vk::ColorComponentFlagBits::eR | vk::ColorComponentFlagBits::eG | vk::ColorComponentFlagBits::eB | vk::ColorComponentFlagBits::eA;
+    colorBlendAttachment.blendEnable = VK_FALSE;
+
+    vk::PipelineColorBlendStateCreateInfo colorBlending;
+    colorBlending.logicOpEnable = VK_FALSE;
+    colorBlending.attachmentCount = 1;
+    colorBlending.pAttachments = &colorBlendAttachment;
+
+    vk::PipelineLayoutCreateInfo pipelineLayoutInfo;
+    pipelineLayoutInfo.setLayoutCount = 1;
+    pipelineLayoutInfo.pSetLayouts = &_descriptorSetLayout;
+
+    _viewportPipelineLayout = _device.createPipelineLayout(pipelineLayoutInfo);
+
+    vk::GraphicsPipelineCreateInfo pipelineInfo;
+    pipelineInfo.stageCount = 2;
+    pipelineInfo.pStages = shaderStages;
+    pipelineInfo.pVertexInputState = &vertexInputInfo;
+    pipelineInfo.pInputAssemblyState = &inputAssembly;
+    pipelineInfo.pViewportState = &viewportState;
+    pipelineInfo.pRasterizationState = &rasterizer;
+    pipelineInfo.pMultisampleState = &multisampling;
+    pipelineInfo.pDepthStencilState = &depthStencil;
+    pipelineInfo.pColorBlendState = &colorBlending;
+    pipelineInfo.layout = _viewportPipelineLayout;
+    pipelineInfo.renderPass = _viewportRenderPass;
+    pipelineInfo.subpass = 0;
+
+    auto pipelineResult = _device.createGraphicsPipeline(nullptr, pipelineInfo);
+    if (pipelineResult.result != vk::Result::eSuccess) {
+        throw std::runtime_error("failed to create viewport pipeline");
+    }
+    _viewportPipeline = pipelineResult.value;
+
+    _device.destroyShaderModule(vertShaderModule);
+    _device.destroyShaderModule(fragShaderModule);
+}
+
 void Renderer::createFramebuffers() {
     auto& imageViews = _swapchain->imageViews();
     _framebuffers.resize(imageViews.size());
@@ -588,11 +794,49 @@ void Renderer::createFramebuffers() {
 }
 
 void Renderer::createViewportFramebuffer(VkDevice device, VkImageView imageView, VkExtent2D extent) {
-    VkImageView attachments[] = {imageView};
+    if (_viewportDepthImageView) {
+        vkDestroyImageView(device, _viewportDepthImageView, nullptr);
+        _viewportDepthImageView = VK_NULL_HANDLE;
+    }
+    if (_viewportDepthImage != VK_NULL_HANDLE) {
+        _vmaManager->destroyImage(_viewportDepthImage, _viewportDepthAllocation);
+        _viewportDepthImage = VK_NULL_HANDLE;
+        _viewportDepthAllocation = VK_NULL_HANDLE;
+    }
+
+    VkImageCreateInfo depthInfo{};
+    depthInfo.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+    depthInfo.imageType = VK_IMAGE_TYPE_2D;
+    depthInfo.format = VK_FORMAT_D32_SFLOAT;
+    depthInfo.extent = {extent.width, extent.height, 1};
+    depthInfo.mipLevels = 1;
+    depthInfo.arrayLayers = 1;
+    depthInfo.samples = VK_SAMPLE_COUNT_1_BIT;
+    depthInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
+    depthInfo.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+    depthInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    depthInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+
+    auto alloc = _vmaManager->createImage(depthInfo, VMA_MEMORY_USAGE_GPU_ONLY);
+    _viewportDepthImage = alloc.image;
+    _viewportDepthAllocation = alloc.allocation;
+
+    VkImageViewCreateInfo viewInfo{};
+    viewInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+    viewInfo.image = _viewportDepthImage;
+    viewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    viewInfo.format = VK_FORMAT_D32_SFLOAT;
+    viewInfo.subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1};
+
+    if (vkCreateImageView(device, &viewInfo, nullptr, &_viewportDepthImageView) != VK_SUCCESS) {
+        throw std::runtime_error("failed to create viewport depth image view");
+    }
+
+    VkImageView attachments[] = {imageView, _viewportDepthImageView};
     VkFramebufferCreateInfo framebufferInfo{};
     framebufferInfo.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
     framebufferInfo.renderPass = static_cast<VkRenderPass>(_viewportRenderPass);
-    framebufferInfo.attachmentCount = 1;
+    framebufferInfo.attachmentCount = 2;
     framebufferInfo.pAttachments = attachments;
     framebufferInfo.width = extent.width;
     framebufferInfo.height = extent.height;
@@ -604,15 +848,19 @@ void Renderer::createViewportFramebuffer(VkDevice device, VkImageView imageView,
 
     _viewportImageView = imageView;
     _viewportExtent = extent;
+
+    if (_viewportPipeline == nullptr) {
+        createViewportPipeline();
+    }
 }
 
-void Renderer::renderQuadsToViewport(VkCommandBuffer cmd, VkFramebuffer framebuffer, VkExtent2D extent, VkImage image, const BackendTransformOutput* transforms, u32 count) {
+void Renderer::renderCubesToViewport(VkCommandBuffer cmd, VkFramebuffer framebuffer, VkExtent2D extent, VkImage image, const BackendTransformOutput* transforms, u32 count) {
     VkCommandBuffer vkCmd = cmd;
 
     VkImageMemoryBarrier barrier{};
     barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
     barrier.srcAccessMask = 0;
-    barrier.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    barrier.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
     barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
     barrier.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
     barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
@@ -620,42 +868,61 @@ void Renderer::renderQuadsToViewport(VkCommandBuffer cmd, VkFramebuffer framebuf
     barrier.image = image;
     barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
 
-    vkCmdPipelineBarrier(vkCmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
+    vkCmdPipelineBarrier(vkCmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
+
+    _viewportCamera.setPerspective(45.0f, extent.width > 0 ? (float)extent.width / (float)extent.height : 1.0f, 0.1f, 100.0f);
+    _viewportCamera.setPosition(glm::vec3(0.0f, 0.0f, 8.0f));
+    _viewportCamera.setTarget(glm::vec3(0.0f, 0.0f, 0.0f));
+
+    glm::mat4 viewProjection = _viewportCamera.viewProjection();
+    std::memcpy(_viewportUniformBufferMapped, &viewProjection, sizeof(viewProjection));
+
+    u32 cubeCount = count > MAX_QUADS_PER_FRAME ? MAX_QUADS_PER_FRAME : count;
+    Vertex3D* vertices = static_cast<Vertex3D*>(_viewportVertexBufferMapped);
+    for (u32 i = 0; i < cubeCount; ++i) {
+        const auto& t = transforms[i];
+        glm::vec3 c(t.position_x, t.position_y, t.position_z);
+        float h = 0.5f;
+        glm::vec3 p[8] = {
+            c + glm::vec3(-h, -h, -h), c + glm::vec3( h, -h, -h),
+            c + glm::vec3( h,  h, -h), c + glm::vec3(-h,  h, -h),
+            c + glm::vec3(-h, -h,  h), c + glm::vec3( h, -h,  h),
+            c + glm::vec3( h,  h,  h), c + glm::vec3(-h,  h,  h)
+        };
+        glm::vec4 col(1.0f);
+        u32 idx[36] = {
+            0,1,2, 2,3,0,
+            4,5,6, 6,7,4,
+            0,4,7, 7,3,0,
+            1,5,6, 6,2,1,
+            3,7,6, 6,2,3,
+            0,4,5, 5,1,0
+        };
+        for (u32 j = 0; j < 36; ++j) {
+            vertices[i * 36 + j] = Vertex3D{p[idx[j]], col};
+        }
+    }
+
+    vk::ClearValue clearValues[2];
+    clearValues[0].color = vk::ClearColorValue(std::array<float,4>{0.1f,0.1f,0.15f,1.0f});
+    clearValues[1].depthStencil = vk::ClearDepthStencilValue(1.0f, 0);
 
     vk::RenderPassBeginInfo renderPassInfo;
     renderPassInfo.renderPass = _viewportRenderPass;
     renderPassInfo.framebuffer = vk::Framebuffer(framebuffer);
     renderPassInfo.renderArea.offset = vk::Offset2D{0, 0};
     renderPassInfo.renderArea.extent = vk::Extent2D{extent.width, extent.height};
-    std::array<float, 4> clearColor = {0.1f, 0.1f, 0.15f, 1.0f};
-    vk::ClearValue clearValue;
-    clearValue.color = vk::ClearColorValue(clearColor);
-    renderPassInfo.clearValueCount = 1;
-    renderPassInfo.pClearValues = &clearValue;
-
-    u32 quadCount = count > MAX_QUADS_PER_FRAME ? MAX_QUADS_PER_FRAME : count;
-    Vertex* vertices = static_cast<Vertex*>(_viewportVertexBufferMapped);
-    for (u32 i = 0; i < quadCount; ++i) {
-        const auto& t = transforms[i];
-        glm::vec2 center{t.position_x, t.position_y};
-        glm::vec2 half{8.0f, 8.0f};
-        vertices[i * 4 + 0] = Vertex{center + glm::vec2{-half.x, -half.y}, glm::vec4(1.0f)};
-        vertices[i * 4 + 1] = Vertex{center + glm::vec2{half.x, -half.y}, glm::vec4(1.0f)};
-        vertices[i * 4 + 2] = Vertex{center + glm::vec2{half.x, half.y}, glm::vec4(1.0f)};
-        vertices[i * 4 + 3] = Vertex{center + glm::vec2{-half.x, half.y}, glm::vec4(1.0f)};
-    }
-
-    glm::mat4 viewProjection = _camera.viewProjection();
-    std::memcpy(_viewportUniformBufferMapped, &viewProjection, sizeof(viewProjection));
+    renderPassInfo.clearValueCount = 2;
+    renderPassInfo.pClearValues = clearValues;
 
     auto vkcmd = vk::CommandBuffer(vkCmd);
     vkcmd.beginRenderPass(renderPassInfo, vk::SubpassContents::eInline);
-    vkcmd.bindPipeline(vk::PipelineBindPoint::eGraphics, _pipeline);
+    vkcmd.bindPipeline(vk::PipelineBindPoint::eGraphics, _viewportPipeline);
     vkcmd.bindVertexBuffers(0, _viewportVertexBuffer.buffer, vk::DeviceSize{0});
-    vkcmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, _pipelineLayout, 0, 1, &_viewportDescriptorSet, 0, nullptr);
+    vkcmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, _viewportPipelineLayout, 0, 1, &_viewportDescriptorSet, 0, nullptr);
 
-    for (u32 i = 0; i < quadCount; ++i) {
-        vkcmd.draw(4, 1, i * 4, 0);
+    for (u32 i = 0; i < cubeCount; ++i) {
+        vkcmd.draw(36, 1, i * 36, 0);
     }
 
     _vmaManager->flushAllocation(_viewportUniformBuffer.allocation);
@@ -663,16 +930,16 @@ void Renderer::renderQuadsToViewport(VkCommandBuffer cmd, VkFramebuffer framebuf
 
     vkcmd.endRenderPass();
 
-    barrier.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    barrier.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
     barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
     barrier.oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
     barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 
-    vkCmdPipelineBarrier(vkCmd, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
+    vkCmdPipelineBarrier(vkCmd, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
 }
 
 void Renderer::createVertexBuffers() {
-    VkDeviceSize bufferSize = sizeof(Vertex) * 4 * MAX_QUADS_PER_FRAME;
+    VkDeviceSize bufferSize = sizeof(Vertex3D) * 36 * MAX_QUADS_PER_FRAME;
 
     _vertexBuffers.resize(MAX_FRAMES_IN_FLIGHT);
     _vertexBufferMapped.resize(MAX_FRAMES_IN_FLIGHT);

@@ -38,6 +38,7 @@ add_executable(mew
     src/FrameResources.cpp
     src/Renderer.cpp
     src/Camera2D.cpp
+    src/Camera3D.cpp
     src/ECS.cpp
     src/resource/Resource.cpp
     src/App.cpp

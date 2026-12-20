@@ -6,6 +6,7 @@
 #include "mew/vulkan/CommandPool.h"
 #include "mew/vulkan/FrameResources.h"
 #include "mew/render/Camera2D.h"
+#include "mew/render/Camera3D.h"
 #include "mew/backend/backend.h"
 
 #include <glm/glm.hpp>
@@ -17,6 +18,11 @@
 
 struct Vertex {
     glm::vec2 position;
+    glm::vec4 color;
+};
+
+struct Vertex3D {
+    glm::vec3 position;
     glm::vec4 color;
 };
 
@@ -48,10 +54,11 @@ public:
     VkRenderPass renderPass() const;
     VkCommandBuffer currentCommandBuffer() const;
     VkFramebuffer viewportFramebuffer() const { return _viewportFramebuffer; }
-    void renderQuadsToViewport(VkCommandBuffer cmd, VkFramebuffer framebuffer, VkExtent2D extent, VkImage image, const BackendTransformOutput* transforms, u32 count);
+    void renderCubesToViewport(VkCommandBuffer cmd, VkFramebuffer framebuffer, VkExtent2D extent, VkImage image, const BackendTransformOutput* transforms, u32 count);
     void createViewportFramebuffer(VkDevice device, VkImageView imageView, VkExtent2D extent);
 
     Camera2D& camera();
+    Camera3D& viewportCamera();
 
 private:
     std::vector<char> readFile(const std::string& filename);
@@ -62,6 +69,7 @@ private:
     void createViewportRenderPass();
     void createDescriptorSetLayout();
     void createGraphicsPipeline();
+    void createViewportPipeline();
     void createFramebuffers();
     void createVertexBuffers();
     void createUniformBuffers();
@@ -81,12 +89,17 @@ private:
 
     vk::RenderPass _renderPass;
     vk::RenderPass _viewportRenderPass;
+    vk::Pipeline _viewportPipeline;
+    vk::PipelineLayout _viewportPipelineLayout;
     vk::PipelineLayout _pipelineLayout;
     vk::Pipeline _pipeline;
     std::vector<vk::Framebuffer> _framebuffers;
     VkFramebuffer _viewportFramebuffer;
     VkImageView _viewportImageView;
     vk::Extent2D _viewportExtent;
+    VkImage _viewportDepthImage;
+    VkImageView _viewportDepthImageView;
+    VmaAllocation _viewportDepthAllocation;
     vk::DescriptorSetLayout _descriptorSetLayout;
     vk::DescriptorPool _descriptorPool;
     std::vector<vk::DescriptorSet> _descriptorSets;
@@ -112,6 +125,7 @@ private:
     u32 _currentImageIndex;
     VkCommandBuffer _currentCommandBuffer;
     Camera2D _camera;
+    Camera3D _viewportCamera;
     bool _initialized;
     bool _swapchainOutOfDate;
     std::vector<vk::RenderPass> _retiredRenderPasses;

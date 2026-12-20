@@ -210,7 +210,7 @@ int App::run() {
                     vk::CommandBufferBeginInfo beginInfo;
                     viewportCmd.begin(beginInfo);
 
-                    _renderer.renderQuadsToViewport(
+                    _renderer.renderCubesToViewport(
                         static_cast<VkCommandBuffer>(viewportCmd),
                         _renderer.viewportFramebuffer(),
                         _editorUI.viewportSize(),
