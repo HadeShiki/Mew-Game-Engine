@@ -54,6 +54,7 @@ add_executable(mew
     ${IMGUI_BACKENDS}/imgui_impl_vulkan.cpp
 
     ${CMAKE_SOURCE_DIR}/external/imgui/imguizmo/ImGuizmo.cpp
+    ${CMAKE_SOURCE_DIR}/external/imgui/imguizmoQuat/imGuIZMOquat.cpp
 
     ${CMAKE_SOURCE_DIR}/external/vma/vma_wrapper.cpp
 )
@@ -65,10 +66,20 @@ target_link_libraries(mew
     ${RUST_LIB_FILE}
 )
 
+target_compile_definitions(mew PRIVATE IMGUI_DEFINE_MATH_OPERATORS)
+
 if(MSVC)
     target_compile_options(mew PRIVATE /W4 /WX /permissive-)
+    set_source_files_properties(
+        ${CMAKE_SOURCE_DIR}/external/imgui/imguizmoQuat/imGuIZMOquat.cpp
+        PROPERTIES COMPILE_OPTIONS "/w"
+    )
 else()
     target_compile_options(mew PRIVATE -Wall -Wextra -Werror)
+    set_source_files_properties(
+        ${CMAKE_SOURCE_DIR}/external/imgui/imguizmoQuat/imGuIZMOquat.cpp
+        PROPERTIES COMPILE_OPTIONS "-w"
+    )
 endif()
 
 # Copy Rust DLL next to executable on Windows

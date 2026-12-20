@@ -20,6 +20,15 @@
 
 #include "imguTheme/mew-theme.h"
 #include "imguizmo/ImGuizmo.h"
+#pragma warning(push, 0)
+#include "imguizmoQuat/imGuIZMOquat.h"
+#pragma warning(pop)
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#pragma warning(push, 0)
+#include "imguiNotify/imgui_notify.h"
+#pragma warning(pop)
 
 #include "vma_wrapper.h"
 

@@ -62,9 +62,14 @@ void EditorUI::init(
     ImGuiIO& io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
     io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
-    io.ConfigFlags |= ImGuiConfigFlags_ViewportsEnable;
+    // io.ConfigFlags |= ImGuiConfigFlags_ViewportsEnable;
 
     mew::ApplyTheme();
+
+    ImFontConfig fontConfig{};
+    fontConfig.SizePixels = 16.0f;
+    io.Fonts->AddFontDefault(&fontConfig);
+    ImGui::MergeIconsWithLatestFont(16.0f, false);
 
     ImGui_ImplGlfw_InitForVulkan(window, true);
 
@@ -248,6 +253,8 @@ void EditorUI::update() {
     if (_showViewport) {
         drawViewportWindow();
     }
+
+    ImGui::RenderNotifications();
 }
 
 void EditorUI::renderViewport(VkCommandBuffer cmd, VkRenderPass renderPass, VkFramebuffer framebuffer, VkExtent2D extent) {
@@ -384,12 +391,13 @@ void EditorUI::drawHierarchyWindow() {
 
     if (ImGui::Button("Create Entity")) {
         uint32_t id = backend_create_entity();
-        (void)id;
+        ImGui::InsertNotification(ImGuiToast(ImGuiToastType_Success, "Entity %u created", id));
     }
 
     ImGui::SameLine();
     if (ImGui::Button("Destroy Selected")) {
         if (_selectedEntity != UINT32_MAX) {
+            ImGui::InsertNotification(ImGuiToast(ImGuiToastType_Info, "Entity %u destroyed", _selectedEntity));
             backend_destroy_entity(_selectedEntity);
             _selectedEntity = UINT32_MAX;
         }
@@ -478,6 +486,11 @@ void EditorUI::drawInspectorWindow() {
     else if (_gizmoOperation == ImGuizmo::SCALE) ImGui::Text("Operation: Scale");
     if (_gizmoMode == ImGuizmo::LOCAL) ImGui::Text("Mode: Local");
     else ImGui::Text("Mode: World");
+
+    ImGui::Separator();
+    ImGui::Text("Rotation Gizmo");
+    static quat _rotQuat(1.0f, 0.0f, 0.0f, 0.0f);
+    ImGui::gizmo3D("##rotQuat", _rotQuat, 96.0f);
 
     ImGui::Separator();
     ImGui::Text("Parent");
